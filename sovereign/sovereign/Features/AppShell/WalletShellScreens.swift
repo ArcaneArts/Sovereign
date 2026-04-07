@@ -61,16 +61,6 @@ struct SelectedWalletView: View {
                 }
 
                 WalletActivityCard(store: store, wallet: wallet, runtimeState: runtimeState)
-
-                if let secretRevealAction {
-                    Button(action: secretRevealAction.handler) {
-                        Label(secretRevealAction.label, systemImage: "eye.fill")
-                            .font(.headline)
-                            .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.glass)
-                    .accessibilityIdentifier("reveal-recovery-phrase")
-                }
             }
         }
         .walletScrollContentLayout()
