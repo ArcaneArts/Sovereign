@@ -52,19 +52,12 @@ struct SelectedWalletView: View {
                     wallet: wallet,
                     group: group,
                     runtimeState: runtimeState,
-                    isSyncing: isSyncing
+                    isSyncing: isSyncing,
+                    onShowQRCode: onShowQRCode
                 )
 
                 if let walletValueSeries {
                     WalletValueChartCard(store: store, series: walletValueSeries)
-                }
-
-                if wallet.isLiveProvisioned && group.kind != .hardware {
-                    WalletAccessCard(
-                        store: store,
-                        runtimeState: runtimeState,
-                        onShowQRCode: onShowQRCode
-                    )
                 }
 
                 WalletActivityCard(store: store, wallet: wallet, runtimeState: runtimeState)

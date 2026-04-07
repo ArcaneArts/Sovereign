@@ -14,6 +14,7 @@ struct WalletHeroCard: View {
     let group: CustodyGroupRecord
     let runtimeState: WalletRuntimeStateRecord?
     let isSyncing: Bool
+    let onShowQRCode: (String) -> Void
 
     var body: some View {
         let backupState = store.displayBackupState(for: group)
@@ -72,6 +73,8 @@ struct WalletHeroCard: View {
                     Text(syncStatusText)
                         .font(.subheadline)
                         .foregroundStyle(WalletTheme.secondaryText)
+
+                    actionRow
                 }
             } else {
                 Text("This wallet type is not provisioned in this build.")
@@ -141,21 +144,7 @@ struct WalletHeroCard: View {
             .background(WalletTheme.accent.opacity(0.18), in: Capsule())
     }
 
-}
-
-struct WalletAccessCard: View {
-    @Bindable var store: WalletSelectionStore
-    let runtimeState: WalletRuntimeStateRecord?
-    let onShowQRCode: (String) -> Void
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            actionRow
-            receiveCard
-        }
-        .walletSectionCard()
-    }
-
+    @ViewBuilder
     private var actionRow: some View {
         HStack(spacing: 12) {
             if store.canSendSelectedWallet {
@@ -168,74 +157,13 @@ struct WalletAccessCard: View {
 
             if let address = runtimeState?.receiveAddress {
                 Button {
-                    UIPasteboard.general.string = address
+                    onShowQRCode(address)
                 } label: {
-                    Label("Copy", systemImage: "doc.on.doc.fill")
-                        .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.glass)
-
-                ShareLink(item: address) {
-                    Label("Share", systemImage: "square.and.arrow.up.fill")
+                    Label("Receive", systemImage: "qrcode")
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.glass)
             }
-        }
-    }
-
-    @ViewBuilder
-    private var receiveCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Public Receive Address")
-                .font(.headline)
-                .foregroundStyle(WalletTheme.primaryText)
-
-            if let receiveAddress = runtimeState?.receiveAddress {
-                Text(receiveAddress)
-                    .font(.callout.monospaced())
-                    .foregroundStyle(WalletTheme.primaryText)
-                    .textSelection(.enabled)
-                    .accessibilityIdentifier("selected-wallet-address")
-
-                HStack(spacing: 12) {
-                    Button("Receive") {
-                        onShowQRCode(receiveAddress)
-                    }
-                    .buttonStyle(.glass)
-
-                    Button("Show QR") {
-                        onShowQRCode(receiveAddress)
-                    }
-                    .buttonStyle(.glass)
-
-                    Spacer()
-                }
-            } else {
-                Text(addressPlaceholder)
-                    .font(.subheadline)
-                    .foregroundStyle(WalletTheme.secondaryText)
-            }
-        }
-        .padding(16)
-        .background(
-                RoundedRectangle(cornerRadius: 24, style: .continuous)
-                .fill(WalletTheme.cardFillStrong)
-        )
-    }
-
-    private var addressPlaceholder: String {
-        switch runtimeState?.receiveAddressStatus {
-        case .loading:
-            return "Preparing the receive address."
-        case .notProvisioned:
-            return "This wallet type is not provisioned in this build."
-        case .unavailable:
-            return "The receive address is unavailable."
-        case .ready:
-            return "Receive address ready."
-        case nil:
-            return "Preparing the receive address."
         }
     }
 }

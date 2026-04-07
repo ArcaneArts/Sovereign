@@ -160,11 +160,22 @@ struct ReceiveQRCodeSheet: View {
                     .foregroundStyle(WalletTheme.primaryText)
                     .multilineTextAlignment(.center)
                     .textSelection(.enabled)
+                    .accessibilityIdentifier("selected-wallet-address")
+
+                Button {
+                    UIPasteboard.general.string = address
+                } label: {
+                    Label("Copy receive address", systemImage: "doc.on.doc")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.glass)
 
                 Spacer()
             }
             .padding(24)
             .background(WalletTheme.panelGradient.ignoresSafeArea())
+            .navigationTitle("Receive")
+            .navigationBarTitleDisplayMode(.inline)
         }
     }
 
