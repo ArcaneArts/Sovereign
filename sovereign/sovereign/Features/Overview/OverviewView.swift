@@ -20,7 +20,6 @@ struct OverviewView: View {
                     if snapshot.slices.isEmpty {
                         emptyLiveWalletsCard
                     } else {
-                        rangePicker
                         totalChartCard(snapshot: snapshot)
                         pieDistributionCard(snapshot: snapshot)
                         walletsByValueCard(snapshot: snapshot)
@@ -68,14 +67,14 @@ struct OverviewView: View {
         .walletHeroSurface()
     }
 
-    private var rangePicker: some View {
-        ChartRangePicker(selectedRange: store.portfolioOverview.selectedRange, onSelect: updateRange)
-    }
-
     private func totalChartCard(snapshot: PortfolioSnapshot) -> some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("Total Value")
+            Text("USD Value")
                 .font(.title3.weight(.semibold))
+                .foregroundStyle(WalletTheme.primaryText)
+
+            Text(currencyString(snapshot.totalValueUSD))
+                .font(.system(size: 34, weight: .bold, design: .rounded))
                 .foregroundStyle(WalletTheme.primaryText)
 
             ValueHistoryChart(
@@ -83,6 +82,8 @@ struct OverviewView: View {
                 lineColor: WalletTheme.chartPrimaryLine,
                 yAxisLabel: shortCurrencyString
             )
+
+            ChartRangePicker(selectedRange: store.portfolioOverview.selectedRange, onSelect: updateRange)
         }
         .walletSectionCard()
     }
