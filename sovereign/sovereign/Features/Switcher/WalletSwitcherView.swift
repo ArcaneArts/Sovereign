@@ -415,7 +415,7 @@ private struct WalletRowContainer: View {
     let onConfirmDeleteWallet: (WalletEntryRecord) -> Void
 
     var body: some View {
-        HStack(spacing: 10) {
+        Group {
             if wallet.isArchived {
                 WalletRowView(
                     wallet: wallet,
@@ -437,33 +437,25 @@ private struct WalletRowContainer: View {
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("wallet-row-\(wallet.id.uuidString)")
             }
-
-            Menu {
-                if wallet.isArchived {
-                    Button("Restore Wallet") {
-                        onRestoreWallet(wallet)
-                    }
-
-                    Button("Delete Wallet", role: .destructive) {
-                        onConfirmDeleteWallet(wallet)
-                    }
-                } else {
-                    Button("Rename Wallet") {
-                        onRenameWallet(wallet)
-                    }
-
-                    Button("Archive Wallet", role: .destructive) {
-                        onConfirmArchiveWallet(wallet)
-                    }
+        }
+        .contextMenu {
+            if wallet.isArchived {
+                Button("Restore Wallet") {
+                    onRestoreWallet(wallet)
                 }
-            } label: {
-                Image(systemName: "ellipsis")
-                    .font(.headline.weight(.semibold))
-                    .foregroundStyle(WalletTheme.secondaryText)
-                    .frame(width: 34, height: 34)
-                    .background(WalletTheme.glassFill, in: Circle())
+
+                Button("Delete Wallet", role: .destructive) {
+                    onConfirmDeleteWallet(wallet)
+                }
+            } else {
+                Button("Rename Wallet") {
+                    onRenameWallet(wallet)
+                }
+
+                Button("Archive Wallet", role: .destructive) {
+                    onConfirmArchiveWallet(wallet)
+                }
             }
-            .buttonStyle(.plain)
         }
     }
 }
