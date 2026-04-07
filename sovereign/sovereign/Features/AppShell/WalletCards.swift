@@ -24,13 +24,21 @@ struct WalletHeroCard: View {
                         .font(.largeTitle.weight(.bold))
                         .foregroundStyle(WalletTheme.primaryText)
 
-                    HStack(spacing: 10) {
-                        Label(group.name, systemImage: group.kind.systemImage)
-                        chainBadge
-                        custodyBadge
-                        BackupStatusBadge(state: backupState)
-                        if wallet.network == .testnet {
-                            networkBadge
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 10) {
+                            Label(group.name, systemImage: group.kind.systemImage)
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
+
+                            chainBadge
+                            custodyBadge
+                            BackupStatusBadge(state: backupState)
+                                .fixedSize(horizontal: true, vertical: false)
+
+                            if wallet.network == .testnet {
+                                networkBadge
+                                    .fixedSize(horizontal: true, vertical: false)
+                            }
                         }
                     }
                     .font(.subheadline)
@@ -100,6 +108,7 @@ struct WalletHeroCard: View {
             Image(systemName: wallet.chain.systemImage)
             Text(wallet.chain.shortLabel)
         }
+        .lineLimit(1)
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
         .background(WalletTheme.glassFill, in: Capsule())
@@ -107,6 +116,7 @@ struct WalletHeroCard: View {
 
     private var custodyBadge: some View {
         Text(custodyLabel)
+            .lineLimit(1)
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
             .background(WalletTheme.glassFill, in: Capsule())
@@ -125,6 +135,7 @@ struct WalletHeroCard: View {
 
     private var networkBadge: some View {
         Text(wallet.network.badgeLabel)
+            .lineLimit(1)
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
             .background(WalletTheme.accent.opacity(0.18), in: Capsule())
