@@ -83,7 +83,9 @@ struct OverviewView: View {
                 yAxisLabel: shortCurrencyString
             )
 
-            ChartRangePicker(selectedRange: store.portfolioOverview.selectedRange, onSelect: updateRange)
+            ChartRangePicker(selectedRange: store.portfolioOverview.selectedRange) { range in
+                store.refreshPortfolioRange(range)
+            }
         }
         .walletSectionCard()
     }
@@ -205,17 +207,6 @@ struct OverviewView: View {
                 .foregroundStyle(WalletTheme.secondaryText)
         }
         .walletSectionCard()
-    }
-
-    private func updateRange(_ range: ChartRange) {
-        Task {
-            await store.portfolioOverview.updateRange(
-                range,
-                wallets: store.wallets,
-                groups: store.groups,
-                runtimeStates: store.runtimeStates
-            )
-        }
     }
 
     private func currencyString(_ amount: Double) -> String {
