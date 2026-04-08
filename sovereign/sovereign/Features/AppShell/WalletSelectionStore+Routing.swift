@@ -55,12 +55,14 @@ extension WalletSelectionStore {
 
     func presentSwitcher() {
         switcherState.searchText = ""
+        switcherState.selectedSegment = .active
         switcherState.isPresented = true
     }
 
     func dismissSwitcher() {
         switcherState.isPresented = false
         switcherState.searchText = ""
+        switcherState.selectedSegment = .active
     }
 
     func presentBackupRestore() {
@@ -68,6 +70,14 @@ extension WalletSelectionStore {
         Task {
             await refreshBackupState(performRestore: false)
         }
+    }
+
+    func presentSettings() {
+        isPresentingSettings = true
+    }
+
+    func dismissSettings() {
+        isPresentingSettings = false
     }
 
     func dismissBackupRestore() {

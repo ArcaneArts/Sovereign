@@ -95,8 +95,14 @@ struct SeedDetailsStepView: View {
                         title: mode.title,
                         subtitle: mode == .createNew
                             ? "Generate a new 12-word phrase for this internal group."
-                            : "Bring an existing 12-word or 24-word phrase into the vault.",
-                        icon: mode == .createNew ? "sparkles.rectangle.stack.fill" : "square.and.arrow.down.on.square.fill",
+                            : mode == .importPhrase
+                                ? "Bring an existing 12-word or 24-word phrase into the vault."
+                                : "Reconstruct the recovery phrase from exported secret shares.",
+                        icon: mode == .createNew
+                            ? "sparkles.rectangle.stack.fill"
+                            : mode == .importPhrase
+                                ? "square.and.arrow.down.on.square.fill"
+                                : "square.stack.3d.up.fill",
                         isSelected: coordinator.seedSourceMode == mode
                     ) {
                         coordinator.selectSeedSource(mode, derivationService: store.derivationService)
@@ -163,6 +169,24 @@ struct SeedDetailsStepView: View {
                                 store.derivationService.validateMnemonicPhrase(coordinator.importedMnemonicPhrase)
                                     ? WalletTheme.positive
                                     : WalletTheme.secondaryText
+                            )
+                    }
+                }
+
+                if coordinator.seedSourceMode == .combineShares {
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text("Secret shares")
+                            .font(.headline)
+                            .foregroundStyle(WalletTheme.primaryText)
+
+                        Text("Continue to add share codes, scan QR codes, and reconstruct the recovery phrase.")
+                            .font(.subheadline)
+                            .foregroundStyle(WalletTheme.secondaryText)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(16)
+                            .background(
+                                RoundedRectangle(cornerRadius: 24, style: .continuous)
+                                    .fill(WalletTheme.cardFill)
                             )
                     }
                 }

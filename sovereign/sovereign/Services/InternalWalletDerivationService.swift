@@ -12,6 +12,7 @@ import WalletKit
 enum InternalSeedSourceMode: String, CaseIterable, Identifiable, Sendable {
     case createNew
     case importPhrase
+    case combineShares
 
     var id: String { rawValue }
 
@@ -21,6 +22,8 @@ enum InternalSeedSourceMode: String, CaseIterable, Identifiable, Sendable {
             return "Create new phrase"
         case .importPhrase:
             return "Import phrase"
+        case .combineShares:
+            return "Combine shares"
         }
     }
 }

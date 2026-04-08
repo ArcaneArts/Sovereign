@@ -111,6 +111,7 @@ final class WalletCreationCoordinator {
         case action
         case groupDetails
         case seedDetails
+        case shareRecovery
         case walletDetails
     }
 
@@ -125,6 +126,7 @@ final class WalletCreationCoordinator {
     var generatedMnemonicPhrase = ""
     var importedMnemonicPhrase = ""
     var didConfirmGeneratedPhrase = false
+    var shareRecovery = SecretShareRecoveryState()
     var importedSecret = ""
     var walletName = ""
     var chain: WalletChain = .bitcoin
@@ -141,6 +143,7 @@ final class WalletCreationCoordinator {
         generatedMnemonicPhrase = ""
         importedMnemonicPhrase = ""
         didConfirmGeneratedPhrase = false
+        shareRecovery.reset()
         importedSecret = ""
         walletName = ""
         chain = .bitcoin
@@ -213,7 +216,13 @@ final class WalletCreationCoordinator {
             return !generatedMnemonicPhrase.isEmpty && didConfirmGeneratedPhrase
         case .importPhrase:
             return !importedMnemonicPhrase.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        case .combineShares:
+            return true
         }
+    }
+
+    var canAdvanceFromShareRecovery: Bool {
+        !shareRecovery.recoveredMnemonicPhrase.isEmpty
     }
 
     var canCreate: Bool {
@@ -259,6 +268,9 @@ final class WalletCreationCoordinator {
 
         if seedSourceMode == .createNew, generatedMnemonicPhrase.isEmpty {
             generatedMnemonicPhrase = (try? derivationService.generateMnemonicPhrase()) ?? ""
+        }
+        if seedSourceMode != .combineShares {
+            shareRecovery.reset()
         }
     }
 

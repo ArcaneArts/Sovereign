@@ -1,4 +1,4 @@
-# Sovereign Wallet Plan v6
+# Sovereign Wallet Plan v8
 
 ## Summary
 - Sovereign is an iPhone-first self-custody wallet organized around three top-level custody group types: `internal seed groups`, `imported groups`, and `hardware groups`.
@@ -17,26 +17,41 @@
 - `Mainnet` is the default runtime. `Testnet` exists only behind a debug launch flag.
 - `Bitcoin` live operational path is `BIP84`. `BIP86` remains deferred until the Taproot path is stable.
 - `Monad` currently supports native `MON` only.
+- Generic hardware-wallet support is planned around `watch-only public metadata + PSBT signing`, not around any single vendor transport or SDK.
 - Wallet removal is `archive-first`. Permanent delete is only available from archived state.
 - Group-level backup status is the user-facing source of truth for secret-backed custody.
 - Cloud backup is trusted over local encrypted secret state during restore.
 - Automatic secret restore runs on app startup and foreground activation.
+- Deterministic secret-share export and recovery apply only to `InternalSeedGroup`.
+- Secret-share export is additive and does not replace normal recovery-phrase reveal/import.
+- Secret-share export defaults to `3 of 5`, with user-selectable `threshold` and `total shares` in the range `2...128`.
+- Secret shares use a Sovereign-owned envelope format with a visible set fingerprint, threshold, total count, and share index.
+- Secret-share export uses `Base64URL` payloads without padding, while recovery remains backward-compatible with legacy hex payloads.
+- Secret shares may be plain or password-encrypted per share, and `Combine shares` recovery accepts QR scan or pasted share code.
+- Encrypted-share recovery reuses previously successful passwords for the current recovery session before prompting again.
 
 ## Current Source-of-Truth Status
 - **Completed**
   - Overview root screen with total portfolio value, wallet distribution, and wallet drill-in
   - Real navigation between overview and wallet detail
-  - Wallet switcher with search and staged wallet creation
+  - Dedicated `Settings` screen from the overview toolbar
+  - Settings now acts as the shell for app-level options and operational controls
+  - Settings includes an external link to the open-source GitHub repository
+  - Wallet switcher with a floating `Active / Archived` switcher, search, and staged wallet creation
   - Local metadata persistence and CloudKit metadata sync
   - Encrypted internal seed vault storage with 12-word/24-word phrase generation and import
+  - Deterministic secret-share export for internal seed groups
+  - Dedicated `Combine shares` onboarding step for internal seed groups
   - Encrypted imported-secret storage with iCloud backup
   - Live internal Bitcoin + Monad sync, receive, and send
   - Live imported Bitcoin + Monad sync, receive, send, and raw-key export
+  - Internal account discovery for restored/generated internal seed groups across Bitcoin and Monad
+  - Incremental internal account discovery during recurring sync for all internal seed groups
   - Portfolio aggregation, market-price fetching, and USD value/history charts
   - Wallet/group rename flows
   - Archive / restore / permanent delete flows for groups and wallets
   - Group-level backup status surfaced in the switcher and wallet detail
-  - Dedicated `Backup & Restore` screen from the overview toolbar
+  - Dedicated `Backup & Restore` screen inside `Settings`
   - Explicit iCloud / CloudKit availability guidance for backup and restore
   - Manual `Restore from iCloud` flow inside the app
   - Automatic internal/imported secret restore on launch and foreground activation
@@ -47,7 +62,7 @@
   - Theme system exists, but colors and accent usage are still inconsistent
   - Hardware groups exist in the data model and UI, but remain placeholders
 - **Not implemented**
-  - Real hardware wallet pairing, discovery, signing, and watch-only restore
+  - Generic Bitcoin hardware-wallet foundation with watch-only xpub/descriptor metadata, PSBT signing flow, and vendor adapters
   - Bitcoin Lightning product flows
   - Advanced Bitcoin controls
   - Token support, Ethereum, Solana, WalletConnect, dapp browser, multisig, staking
@@ -55,11 +70,17 @@
 ## Current Product Model
 ### InternalSeedGroup
 - One generated or imported BIP39 recovery phrase per group.
+- The group recovery phrase can also be exported as deterministic secret shares.
 - Multiple internal seed groups are supported.
 - Each group can contain multiple wallets across supported chains.
 - Wallet creation inside an internal group allocates the next deterministic account index.
 - Internal groups are fully provisioned today.
 - Group backup status comes from the encrypted seed-vault backup path.
+- Recovery into a new internal group supports:
+  - create a new phrase
+  - import a full phrase
+  - combine valid secret shares back into the phrase
+- Internal groups now auto-discover additional Bitcoin and Monad account indexes with balance or history after creation/recovery and during sync.
 
 ### ImportedGroup
 - Standalone encrypted vault for imported sign-capable wallets.
@@ -73,7 +94,9 @@
 ### HardwareGroup
 - One physical hardware device per group.
 - Group labels and wallet shell metadata are supported in the data model.
-- Real hardware pairing, signing, and account discovery are not implemented yet.
+- Real hardware provisioning is not implemented yet.
+- Planned hardware direction is `Bitcoin-first`, using watch-only public account metadata plus PSBT signing rather than direct device-specific custody logic in the app shell.
+- Vendor integrations such as Ledger BLE should plug in as adapters under that generic signer boundary, not define the core product model.
 - Current app behavior presents these wallets as `Not provisioned`.
 - Backup status is `Not applicable`.
 
@@ -87,22 +110,28 @@
 ### App Shell
 - `AppShellView`
   - opens into overview
-  - presents the wallet switcher, creation flow, send flow, QR sheet, and reveal/export sheets
+  - presents the wallet switcher, settings, creation flow, send flow, QR sheet, and reveal/export sheets
 - `OverviewView`
   - shows total portfolio USD value
   - shows total value history and wallet distribution
   - drills into wallet detail using real navigation
-  - opens `Backup & Restore` from the overview toolbar
+  - opens `Settings` from the overview toolbar
+- `SettingsView`
+  - is the app-level home for settings and operational controls
+  - links to `Backup & Restore`
+  - includes a button that opens the public GitHub source repository
 - `SelectedWalletView`
   - shows current wallet balance, sync state, receive address, QR/copy/share actions, and activity
   - exposes send for real internal and imported wallets
   - exposes recovery phrase reveal for internal wallets
+  - exposes secret-share export for internal wallets
   - exposes raw-key reveal/export for imported wallets
   - includes native management menu shortcuts
 - `WalletSwitcherView`
   - sectioned by group
   - searchable across group name, wallet name, chain, and custody label
-  - includes an `Archived` section for archived groups and wallets
+  - uses a floating top-center `Active / Archived` switcher instead of rendering both states in one list
+  - renders wallets as in-group rows rather than nested wallet cards
   - exposes native menus for rename, archive, restore, delete, backup status, and retry backup
 
 ### Persistence + Sync
@@ -122,6 +151,12 @@
   - automatic restore orchestration for internal and imported secret-backed custody
   - manual restore orchestration from the app UI
   - shared backup-state presentation rules for unavailable/restoring states
+- `SecretShareService`
+  - deterministic GF(256) share generation and reconstruction
+  - Sovereign share-envelope encode/decode
+  - Base64URL export payloads with legacy hex import compatibility
+  - optional per-share password encryption with PBKDF2-HMAC-SHA256 and AES-GCM
+  - collected-share validation and phrase recovery for internal-group onboarding
 - `WalletSelectionStore`
   - current wallet selection
   - route state and wallet navigation path
@@ -131,12 +166,16 @@
   - backup / restore screen state
   - automatic restore lifecycle hooks
   - selection fallback after archive/delete
+  - internal seed-group account discovery orchestration
 
 ### Chain And Portfolio Services
 - `InternalWalletDerivationService`
   - deterministic internal-wallet derivation
   - imported Bitcoin WIF validation and P2WPKH address derivation
   - imported Monad hex-key validation and account derivation
+- `InternalAccountDiscoveryService`
+  - incrementally discovers the next internal Bitcoin and Monad accounts with balance or activity
+  - persists newly found wallet entries after creation/recovery and during recurring sync
 - `WalletSyncService`
   - routes live internal and imported wallets to chain services
 - `WalletSendService`
@@ -179,7 +218,7 @@
 - Archiving a group archives all child wallets.
 - Restoring a group restores all child wallets.
 - Restoring a wallet also reactivates its group.
-- Archived items live in a dedicated `Archived` section inside the wallet switcher.
+- Archived items live behind the switcher’s dedicated `Archived` segment.
 
 ### Permanent Delete
 - Permanent delete is only available from archived state.
@@ -203,13 +242,22 @@
 
 ## Next Milestones
 ### 1. Hardware Wallets
-- Implement `hardware groups` as the next real custody path.
+- Implement a generic `Bitcoin hardware wallet foundation` as the next real hardware milestone.
 - Scope:
-  - Ledger-first
-  - public account discovery
-  - watch-only metadata restore across devices
-  - Bitcoin signing in V1
-  - clear device-required UX and unsupported-chain gating
+  - watch-only xpub/descriptor-based Bitcoin accounts inside hardware groups
+  - receive, balance, activity, and overview inclusion from synced public metadata
+  - PSBT-based send/signing boundary for hardware wallets
+  - hardware signer adapter architecture for vendor-specific transports and flows
+  - clear unsupported-chain gating and device-required UX
+- Locked direction for this milestone:
+  - `Bitcoin-first`
+  - `watch-only public metadata + PSBT signing` is the generic contract
+  - vendor/device transport is an adapter detail, not the core model
+  - direct Ledger BLE support is deferred until there is a maintained integration path or an internal fork we are willing to own
+- Expected execution order:
+  - first ship watch-only hardware groups from public account metadata
+  - then support PSBT export / signed-PSBT import inside the send flow
+  - then add vendor adapters such as Ledger BLE, QR-based signers, or file-based signers on top of that shared contract
 
 ### 2. Theme And Chart UX Unification
 - Replace the current blue/purple dark theme with a warm bronze/orange system that works in both dark and light mode.
@@ -257,6 +305,12 @@
   - wallet network migration default to mainnet
   - creation-flow compatibility rules
   - internal seed group creation
+  - deterministic secret-share polynomial evaluation vector
+  - deterministic secret-share encoding vector
+  - default `3 of 5` secret-share export and threshold recovery
+  - encrypted secret-share password protection and recovery
+  - mixed-set and duplicate-share rejection during secret-share recovery
+  - combine-shares creation flow for internal seed groups
   - mnemonic validation
   - quick status text using synced live balance
   - send-quote preparation
@@ -275,6 +329,7 @@
 
 ## Known Limitations
 - Hardware wallets are still placeholders in the current build.
+- Secret shares are not stored in CloudKit or local vault files; they are export/recovery artifacts only.
 - Imported Bitcoin support is intentionally narrow and only accepts compressed WIF inputs.
 - Monad history depends on optional external history/indexer configuration; balance and send still work without it.
 - Some chain-service files still produce concurrency warnings that should be cleaned up before a stricter Swift 6 migration pass.

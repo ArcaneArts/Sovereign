@@ -32,9 +32,11 @@ final class WalletSelectionStore {
     let backupRestoreService: BackupRestoreService
     let seedVaultRepository: SeedVaultRepository
     let importedSecretRepository: ImportedSecretRepository
+    let internalAccountDiscoveryService: InternalAccountDiscoveryService
     let runtimeCoordinator: WalletRuntimeCoordinator
     let sendService: WalletSendService
     let marketPriceService: MarketPriceService
+    let secretShareService: SecretShareService
     let launchConfiguration: AppLaunchConfiguration
     let authenticator: any DeviceAuthenticating
 
@@ -54,6 +56,7 @@ final class WalletSelectionStore {
     var syncInProgressWalletIDs: Set<UUID> = []
     var route: AppRoute = .overview
     var walletNavigationPath: [UUID] = []
+    var isPresentingSettings = false
     var isPresentingBackupRestore = false
     var cloudBackupAvailability = CloudBackupAvailabilityState.unavailable
     var restoringBackupGroupIDs: Set<UUID> = []
@@ -67,10 +70,12 @@ final class WalletSelectionStore {
         backupRestoreService: BackupRestoreService,
         seedVaultRepository: SeedVaultRepository,
         importedSecretRepository: ImportedSecretRepository,
+        internalAccountDiscoveryService: InternalAccountDiscoveryService,
         derivationService: InternalWalletDerivationService,
         runtimeCoordinator: WalletRuntimeCoordinator,
         sendService: WalletSendService,
         marketPriceService: MarketPriceService,
+        secretShareService: SecretShareService,
         portfolioOverview: PortfolioOverviewStore,
         launchConfiguration: AppLaunchConfiguration,
         authenticator: any DeviceAuthenticating
@@ -79,10 +84,12 @@ final class WalletSelectionStore {
         self.backupRestoreService = backupRestoreService
         self.seedVaultRepository = seedVaultRepository
         self.importedSecretRepository = importedSecretRepository
+        self.internalAccountDiscoveryService = internalAccountDiscoveryService
         self.derivationService = derivationService
         self.runtimeCoordinator = runtimeCoordinator
         self.sendService = sendService
         self.marketPriceService = marketPriceService
+        self.secretShareService = secretShareService
         self.portfolioOverview = portfolioOverview
         self.launchConfiguration = launchConfiguration
         self.authenticator = authenticator

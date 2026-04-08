@@ -95,6 +95,7 @@ extension WalletSelectionStore {
 
         let backgroundWallets = activeWallets.filter { $0.id != selectedWallet.id }
         backgroundSyncTask = Task { [weak self] in
+            await self?.discoverInternalAccountsIfNeeded()
             for (index, wallet) in backgroundWallets.enumerated() {
                 try? await Task.sleep(for: .milliseconds(250 * (index + 1)))
                 guard !Task.isCancelled else { return }
@@ -120,6 +121,79 @@ extension WalletSelectionStore {
         syncInProgressWalletIDs.remove(wallet.id)
         await persistLocalOnly()
         await refreshPortfolioOverview()
+    }
+
+    func discoverInternalAccountsIfNeeded(for groupID: UUID? = nil) async {
+        let candidateGroups = groups.filter { group in
+            guard group.kind == .internalSeed, group.isArchived == false, group.provisioningState == .seedBacked else {
+                return false
+            }
+            return groupID == nil || group.id == groupID
+        }
+
+        guard candidateGroups.isEmpty == false else { return }
+
+        var didDiscoverAnyWallet = false
+
+        for group in candidateGroups {
+            let existingWallets = wallets.filter { $0.groupID == group.id }
+            let discoveredAccounts = await internalAccountDiscoveryService.discoverAccounts(
+                in: group,
+                existingWallets: existingWallets
+            )
+
+            for account in discoveredAccounts {
+                guard wallets.contains(where: {
+                    $0.groupID == group.id
+                        && $0.chain == account.chain
+                        && $0.provenanceKind == .internalDerived
+                        && $0.accountIndex == account.accountIndex
+                }) == false else {
+                    continue
+                }
+
+                let wallet = WalletEntryRecord(
+                    groupID: group.id,
+                    chain: account.chain,
+                    network: account.network,
+                    name: discoveredWalletName(for: account.chain, in: group.id),
+                    provenanceKind: .internalDerived,
+                    supportsSigning: true,
+                    requiresHardwareSigner: false,
+                    isWatchOnly: false,
+                    provisioningState: .seedBacked,
+                    accountIndex: account.accountIndex,
+                    derivationTemplate: account.chain == .bitcoin ? .bitcoinBIP84 : .monadEvm,
+                    primaryReceiveAddress: account.runtimeState.receiveAddress,
+                    secondaryDerivationTemplate: nil,
+                    secondaryReceiveAddress: account.runtimeState.secondaryReceiveAddress,
+                    createdAt: .now,
+                    modifiedAt: .now
+                )
+
+                wallets.append(wallet)
+                upsertRuntimeState(account.runtimeState.withWalletID(wallet.id))
+                didDiscoverAnyWallet = true
+            }
+        }
+
+        guard didDiscoverAnyWallet else { return }
+
+        runtimeStates = await runtimeCoordinator.seedStatesIfNeeded(
+            groups: groups,
+            wallets: wallets,
+            existingStates: runtimeStates
+        )
+        persistMetadata()
+        await persistLocalOnly()
+        await refreshPortfolioOverview()
+    }
+
+    func discoveredWalletName(for chain: WalletChain, in groupID: UUID) -> String {
+        let count = wallets.filter {
+            $0.groupID == groupID && $0.chain == chain && $0.provenanceKind == .internalDerived
+        }.count + 1
+        return "\(chain.label) \(count)"
     }
 
     func upsertRuntimeState(_ runtimeState: WalletRuntimeStateRecord) {

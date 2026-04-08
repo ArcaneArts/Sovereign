@@ -8,6 +8,31 @@
 import Charts
 import SwiftUI
 
+struct WalletIconGlassLabel: View {
+    let systemName: String
+    var font: Font = .headline
+    var dimension: CGFloat = 42
+
+    var body: some View {
+        Image(systemName: systemName)
+            .font(font)
+            .foregroundStyle(WalletTheme.primaryText)
+            .frame(width: dimension, height: dimension)
+            .background(iconBackground)
+            .contentShape(Circle())
+    }
+
+    private var iconBackground: some View {
+        Circle()
+            .fill(WalletTheme.glassFill)
+            .overlay(
+                Circle()
+                    .stroke(WalletTheme.glassStroke, lineWidth: 1)
+            )
+            .glassEffect(.regular.interactive(), in: .circle)
+    }
+}
+
 struct BackupStatusBadge: View {
     let state: GroupBackupState
 

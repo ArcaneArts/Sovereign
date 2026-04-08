@@ -7,25 +7,55 @@
 
 import SwiftUI
 
-struct ArchivedSectionView: View {
-    let sections: [WalletSelectionStore.GroupSection]
-    @Bindable var store: WalletSelectionStore
-    let handlers: WalletSwitcherHandlers
+struct WalletSwitcherSegmentControl: View {
+    @Binding var selection: WalletSwitcherSegment
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Archived")
-                .font(.title3.weight(.semibold))
-                .foregroundStyle(WalletTheme.primaryText)
-
-            ForEach(sections) { section in
-                GroupSectionView(
-                    section: section,
-                    store: store,
-                    isArchivedSection: true,
-                    handlers: handlers
-                )
+        HStack(spacing: 6) {
+            ForEach(WalletSwitcherSegment.allCases) { segment in
+                Button {
+                    selection = segment
+                } label: {
+                    Text(segment.title)
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(
+                            selection == segment
+                                ? WalletTheme.primaryText
+                                : WalletTheme.secondaryText
+                        )
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 10)
+                        .frame(minWidth: 92)
+                        .background(
+                            Capsule()
+                                .fill(
+                                    selection == segment
+                                        ? WalletTheme.accent.opacity(0.18)
+                                        : .clear
+                                )
+                        )
+                }
+                .buttonStyle(.plain)
             }
+        }
+        .padding(6)
+        .background(background)
+    }
+
+    @ViewBuilder
+    private var background: some View {
+        if #available(iOS 26.0, *) {
+            Capsule()
+                .fill(WalletTheme.glassFill)
+                .glassEffect(.regular.interactive(), in: .capsule)
+                .shadow(color: WalletTheme.primaryText.opacity(0.08), radius: 16, y: 10)
+        } else {
+            Capsule()
+                .fill(.ultraThinMaterial)
+                .overlay(
+                    Capsule()
+                        .stroke(WalletTheme.glassStroke, lineWidth: 1)
+                )
         }
     }
 }
@@ -46,8 +76,8 @@ struct GroupSectionView: View {
                     .foregroundStyle(WalletTheme.secondaryText)
                     .padding(.top, 4)
             } else {
-                VStack(spacing: 10) {
-                    ForEach(section.wallets) { wallet in
+                VStack(spacing: 0) {
+                    ForEach(Array(section.wallets.enumerated()), id: \.element.id) { index, wallet in
                         WalletRowContainer(
                             wallet: wallet,
                             group: section.group,
@@ -57,6 +87,12 @@ struct GroupSectionView: View {
                             onRestoreWallet: handlers.onRestoreWallet,
                             onConfirmDeleteWallet: handlers.onConfirmDeleteWallet
                         )
+
+                        if index < section.wallets.count - 1 {
+                            Divider()
+                                .overlay(WalletTheme.divider)
+                                .padding(.leading, 14)
+                        }
                     }
                 }
             }
@@ -133,9 +169,7 @@ struct GroupSectionView: View {
                     }
                 }
             } label: {
-                Image(systemName: "ellipsis.circle")
-                    .font(.title3)
-                    .foregroundStyle(WalletTheme.secondaryText)
+                WalletIconGlassLabel(systemName: "ellipsis", font: .title3, dimension: 34)
             }
             .buttonStyle(.plain)
         }
@@ -236,11 +270,9 @@ struct WalletRowView: View {
             Image(systemName: isSelected ? "checkmark.circle.fill" : "chevron.right.circle.fill")
                 .foregroundStyle(isSelected ? WalletTheme.accent : WalletTheme.secondaryText)
         }
-        .padding(14)
-        .background(
-            RoundedRectangle(cornerRadius: 22, style: .continuous)
-                .fill(isSelected ? WalletTheme.cardFillSelected : WalletTheme.cardFill)
-        )
+        .padding(.vertical, 14)
+        .padding(.horizontal, 4)
+        .contentShape(Rectangle())
     }
 
     private var chainTag: some View {

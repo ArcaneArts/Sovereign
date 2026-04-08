@@ -16,36 +16,33 @@ struct WalletSwitcherView: View {
 
     var body: some View {
         NavigationStack {
-            ZStack(alignment: .bottom) {
+            ZStack {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 18) {
-                        ForEach(store.visibleSections) { section in
+                        ForEach(displayedSections) { section in
                             GroupSectionView(
                                 section: section,
                                 store: store,
-                                isArchivedSection: false,
-                                handlers: handlers
-                            )
-                        }
-
-                        if store.hasArchivedSections {
-                            ArchivedSectionView(
-                                sections: store.archivedSections,
-                                store: store,
+                                isArchivedSection: store.switcherState.selectedSegment == .archived,
                                 handlers: handlers
                             )
                         }
                     }
                     .padding(.horizontal, 20)
-                    .padding(.top, 16)
+                    .padding(.top, 72)
                     .padding(.bottom, 120)
                 }
                 .background(backgroundGradient)
 
-                SearchField(text: $store.switcherState.searchText)
-                    .padding(.horizontal, 20)
-                    .padding(.bottom, 16)
-                    .accessibilityIdentifier("switcher-search")
+                VStack {
+                    WalletSwitcherSegmentControl(selection: $store.switcherState.selectedSegment)
+                        .padding(.top, 8)
+                    Spacer()
+                    SearchField(text: $store.switcherState.searchText)
+                        .padding(.horizontal, 20)
+                        .padding(.bottom, 16)
+                        .accessibilityIdentifier("switcher-search")
+                }
             }
             .navigationTitle("Wallet Switcher")
             .navigationBarTitleDisplayMode(.inline)
@@ -57,11 +54,9 @@ struct WalletSwitcherView: View {
 
                 ToolbarItem(placement: .topBarTrailing) {
                     Button(action: store.presentCreationFromSwitcher) {
-                        Image(systemName: "plus")
-                            .font(.headline.weight(.bold))
+                        WalletIconGlassLabel(systemName: "plus", font: .headline.weight(.bold))
                     }
-                    .buttonStyle(.glass)
-                    .foregroundStyle(.primary)
+                    .buttonStyle(.plain)
                     .accessibilityIdentifier("switcher-new-wallet")
                 }
             }
@@ -110,6 +105,15 @@ struct WalletSwitcherView: View {
 
     private var backgroundGradient: some View {
         WalletTheme.panelGradient.ignoresSafeArea()
+    }
+
+    private var displayedSections: [WalletSelectionStore.GroupSection] {
+        switch store.switcherState.selectedSegment {
+        case .active:
+            return store.visibleSections
+        case .archived:
+            return store.archivedSections
+        }
     }
 
     private var handlers: WalletSwitcherHandlers {

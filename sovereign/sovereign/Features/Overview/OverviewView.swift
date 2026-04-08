@@ -32,6 +32,8 @@ struct OverviewView: View {
             }
         }
         .walletScrollContentLayout()
+        .navigationTitle("Overview")
+        .navigationBarTitleDisplayMode(.inline)
     }
 
     private var overviewHeader: some View {

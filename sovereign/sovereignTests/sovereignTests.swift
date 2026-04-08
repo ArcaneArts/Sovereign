@@ -36,6 +36,7 @@ struct sovereignTests {
         #expect(merged.selection.modifiedAt == newer)
     }
 
+    @MainActor
     @Test
     func walletEntryDecodingMigratesMissingNetworkToMainnet() throws {
         let json = """
@@ -59,6 +60,15 @@ struct sovereignTests {
         let wallet = try decoder.decode(WalletEntryRecord.self, from: Data(json.utf8))
 
         #expect(wallet.network == .mainnet)
+    }
+
+    @Test
+    func monadRLPEncodesNestedAccessListsAndZeroIntegersCorrectly() {
+        let encodedZero = MonadRLP.encode(.bytes(Data()))
+        let encodedNestedList = MonadRLP.encode(.list([.bytes(Data()), .list([])]))
+
+        #expect(testHex(encodedZero) == "80")
+        #expect(testHex(encodedNestedList) == "c280c0")
     }
 
     @MainActor
@@ -242,6 +252,32 @@ struct sovereignTests {
 
         #expect(store.sendComposer.quote != nil)
         #expect(store.sendComposer.errorMessage == nil)
+    }
+
+    @MainActor
+    @Test
+    func successfulMonadSendShowsExplorerAction() async throws {
+        let store = makeTestStore()
+        await store.start()
+
+        store.creationCoordinator.begin(entryPoint: .emptyState)
+        store.creationCoordinator.groupMode = .newGroup
+        store.creationCoordinator.action = .newImported
+        store.creationCoordinator.step = .walletDetails
+        store.creationCoordinator.groupName = "MON Imports"
+        store.creationCoordinator.chain = .monad
+        store.creationCoordinator.importedSecret = "0x4c0883a69102937d6231471b5dbb6204fe512961708279ad9d4f0f8c1227bc5f"
+        _ = await store.createWalletFromDraft()
+
+        store.presentSendComposer()
+        store.sendComposer.recipient = "0x1111111111111111111111111111111111111111"
+        store.sendComposer.amountText = "0.5"
+        await store.prepareSendQuote()
+        await store.submitSend()
+
+        #expect(store.sendComposer.submittedTransaction?.txid == "mon-send")
+        #expect(store.sendComposer.submittedTransaction?.explorerLabel == "View on MonadScan")
+        #expect(store.sendComposer.submittedTransaction?.explorerURL?.absoluteString == "https://monadscan.com/tx/mon-send")
     }
 
     @MainActor
@@ -486,6 +522,284 @@ struct sovereignTests {
         #expect(store.wallets.contains(where: { $0.id == walletID }) == false)
     }
 
+    @Test
+    func secretShareEvaluateMatchesKnownLinearVector() {
+        let service = SecretShareService()
+
+        #expect(service.evaluate(coefficients: Data(), x: 91) == 0)
+        #expect(service.evaluate(coefficients: Data([0x05]), x: 0xC7) == 0x05)
+        #expect(service.evaluate(coefficients: Data([0x07, 0x57]), x: 0x13) == 0xF9)
+    }
+
+    @Test
+    func secretShareEncodingProducesStableDeterministicVector() throws {
+        let service = SecretShareService()
+        let shares = try service.encodeShares(
+            secretBytes: Data([1, 2, 3, 4]),
+            threshold: 3,
+            totalShares: 5,
+            deterministicSeed: 1337
+        )
+
+        #expect(shares.map(testHex) == [
+            "01c33a5e74",
+            "021e250954",
+            "03dc1d5424",
+            "04090be152",
+            "05cb33bc22",
+        ])
+    }
+
+    @Test
+    func secretShareExportDefaultsToThreeOfFiveAndRoundTripsFromThresholdSubset() throws {
+        let service = SecretShareService()
+        let phrase = normalizedKnownMnemonic()
+        let exported = try service.exportShares(
+            normalizedPhrase: phrase,
+            configuration: SecretShareExportConfiguration(),
+            sharePasswords: Array(repeating: nil, count: SecretShareExportConfiguration.defaultTotalShares)
+        )
+
+        #expect(exported.count == 5)
+        #expect(exported.first?.envelope.threshold == 3)
+        #expect(exported.first?.envelope.totalShares == 5)
+
+        let collected = try [0, 2, 4].map { try service.collectShare(from: exported[$0].envelope) }
+        let recovered = try service.recoverPhrase(from: collected)
+
+        #expect(recovered == phrase)
+        #expect(exported.first?.exportPayload.contains("|") == false)
+        #expect(exported.first?.exportPayload.contains("=") == false)
+    }
+
+    @Test
+    func secretShareParsingAcceptsBase64URLAndLegacyHexPayloads() throws {
+        let service = SecretShareService()
+        let phrase = normalizedKnownMnemonic()
+        let exported = try service.exportShares(
+            normalizedPhrase: phrase,
+            configuration: SecretShareExportConfiguration(threshold: 2, totalShares: 3),
+            sharePasswords: [nil, nil, nil]
+        )
+
+        let base64Envelope = try service.parseEnvelope(encodedPayload: exported[0].exportPayload)
+        let legacyHexEnvelope = try service.parseEnvelope(encodedPayload: exported[0].envelope.encodedHex)
+
+        #expect(base64Envelope.version == legacyHexEnvelope.version)
+        #expect(base64Envelope.seedFingerprint == legacyHexEnvelope.seedFingerprint)
+        #expect(base64Envelope.threshold == legacyHexEnvelope.threshold)
+        #expect(base64Envelope.totalShares == legacyHexEnvelope.totalShares)
+        #expect(base64Envelope.shareIndex == legacyHexEnvelope.shareIndex)
+        #expect(base64Envelope.encodedString == legacyHexEnvelope.encodedString)
+        #expect(base64Envelope.seedFingerprint == exported[0].envelope.seedFingerprint)
+    }
+
+    @Test
+    func encryptedSecretShareRequiresCorrectPassword() throws {
+        let service = SecretShareService()
+        let phrase = normalizedKnownMnemonic()
+        let exported = try service.exportShares(
+            normalizedPhrase: phrase,
+            configuration: SecretShareExportConfiguration(threshold: 2, totalShares: 3),
+            sharePasswords: ["amber", nil, nil]
+        )
+
+        let parsed = try service.parseEnvelope(encodedPayload: exported[0].exportPayload)
+        #expect(parsed.isEncrypted)
+
+        do {
+            _ = try service.collectShare(from: parsed)
+            Issue.record("Expected missing password error")
+        } catch SecretShareError.missingPassword {
+        } catch {
+            Issue.record("Unexpected error: \(error)")
+        }
+
+        do {
+            _ = try service.collectShare(from: parsed, password: "wrong")
+            Issue.record("Expected invalid password error")
+        } catch SecretShareError.invalidPassword {
+        } catch {
+            Issue.record("Unexpected error: \(error)")
+        }
+
+        let collected = try service.collectShare(from: parsed, password: "amber")
+        #expect(collected.wasEncrypted)
+
+        let plainCollected = try service.collectShare(from: exported[1].envelope)
+        let recovered = try service.recoverPhrase(from: [collected, plainCollected])
+        #expect(recovered == phrase)
+    }
+
+    @Test
+    func secretShareRecoveryRejectsMixedSetsAndDuplicateIndexes() throws {
+        let service = SecretShareService()
+        let phraseA = normalizedKnownMnemonic()
+        let phraseB = "legal winner thank year wave sausage worth useful legal winner thank yellow"
+        let normalizedB = InternalWalletDerivationService().normalizedMnemonicPhrase(phraseB)
+
+        let exportedA = try service.exportShares(
+            normalizedPhrase: phraseA,
+            configuration: SecretShareExportConfiguration(threshold: 2, totalShares: 3),
+            sharePasswords: [nil, nil, nil]
+        )
+        let exportedB = try service.exportShares(
+            normalizedPhrase: normalizedB,
+            configuration: SecretShareExportConfiguration(threshold: 2, totalShares: 3),
+            sharePasswords: [nil, nil, nil]
+        )
+
+        let a0 = try service.collectShare(from: exportedA[0].envelope)
+        let a1 = try service.collectShare(from: exportedA[1].envelope)
+        let b0 = try service.collectShare(from: exportedB[0].envelope)
+
+        do {
+            _ = try service.recoverPhrase(from: [a0, b0])
+            Issue.record("Expected mismatched share set error")
+        } catch SecretShareError.mismatchedShareSet {
+        } catch {
+            Issue.record("Unexpected error: \(error)")
+        }
+
+        do {
+            _ = try service.recoverPhrase(from: [a0, a0, a1])
+            Issue.record("Expected duplicate share index error")
+        } catch SecretShareError.duplicateShareIndex {
+        } catch {
+            Issue.record("Unexpected error: \(error)")
+        }
+    }
+
+    @Test
+    func secretShareEncodingRejectsOutOfRangeThresholdsAndShareCounts() {
+        let service = SecretShareService()
+
+        do {
+            _ = try service.encodeShares(secretBytes: Data([1]), threshold: 0, totalShares: 2, deterministicSeed: 7)
+            Issue.record("Expected invalid threshold error")
+        } catch SecretShareError.invalidThreshold {
+        } catch {
+            Issue.record("Unexpected error: \(error)")
+        }
+
+        do {
+            _ = try service.encodeShares(secretBytes: Data([1]), threshold: 3, totalShares: 2, deterministicSeed: 7)
+            Issue.record("Expected invalid share count error")
+        } catch SecretShareError.invalidShareCount {
+        } catch {
+            Issue.record("Unexpected error: \(error)")
+        }
+    }
+
+    @MainActor
+    @Test
+    func combineSharesRecoveredPhraseCreatesInternalSeedGroup() async throws {
+        let store = makeTestStore()
+        await store.start()
+
+        let phrase = normalizedKnownMnemonic()
+        let exported = try store.secretShareService.exportShares(
+            normalizedPhrase: phrase,
+            configuration: SecretShareExportConfiguration(),
+            sharePasswords: ["north", nil, nil, nil, nil]
+        )
+
+        let collected = try [
+            store.secretShareService.collectShare(from: exported[0].envelope, password: "north"),
+            store.secretShareService.collectShare(from: exported[2].envelope),
+            store.secretShareService.collectShare(from: exported[4].envelope),
+        ]
+        let recovered = try store.secretShareService.recoverPhrase(from: collected)
+
+        store.creationCoordinator.begin(entryPoint: .emptyState)
+        store.creationCoordinator.groupMode = .newGroup
+        store.creationCoordinator.action = .newInternal
+        store.creationCoordinator.step = .walletDetails
+        store.creationCoordinator.groupName = "Shares"
+        store.creationCoordinator.walletName = "Shared BTC"
+        store.creationCoordinator.chain = .bitcoin
+        store.creationCoordinator.seedSourceMode = .combineShares
+        store.creationCoordinator.shareRecovery.collectedShares = collected
+        store.creationCoordinator.shareRecovery.recoveredMnemonicPhrase = recovered
+
+        let didCreate = await store.createWalletFromDraft()
+
+        #expect(didCreate)
+        #expect(store.selectedGroup?.name == "Shares")
+        #expect(store.selectedWallet?.name == "Shared BTC")
+        #expect(await store.revealRecoveryPhraseForSelectedWallet() == phrase)
+    }
+
+    @MainActor
+    @Test
+    func restoredInternalGroupDiscoveryFindsMonadWhenBitcoinFirstAccountIsEmpty() async throws {
+        let store = makeTestHarness(
+            bitcoinInternalActiveAccountIndexes: [],
+            monadInternalActiveAccountIndexes: [0]
+        ).store
+        await store.start()
+
+        let phrase = normalizedKnownMnemonic()
+        store.creationCoordinator.begin(entryPoint: .emptyState)
+        store.creationCoordinator.groupMode = .newGroup
+        store.creationCoordinator.action = .newInternal
+        store.creationCoordinator.step = .walletDetails
+        store.creationCoordinator.groupName = "Recovered"
+        store.creationCoordinator.seedSourceMode = .importPhrase
+        store.creationCoordinator.importedMnemonicPhrase = phrase
+        store.creationCoordinator.walletName = "Recovered BTC"
+        store.creationCoordinator.chain = .bitcoin
+
+        let didCreate = await store.createWalletFromDraft()
+
+        #expect(didCreate)
+        let hasBitcoinAccountZero = store.wallets.contains { wallet in
+            wallet.chain == .bitcoin && wallet.accountIndex == 0
+        }
+        let hasMonadAccountZero = store.wallets.contains { wallet in
+            wallet.chain == .monad && wallet.accountIndex == 0
+        }
+
+        #expect(hasBitcoinAccountZero)
+        #expect(hasMonadAccountZero)
+    }
+
+    @MainActor
+    @Test
+    func recurringInternalDiscoveryPersistsNewlyFoundAccounts() async throws {
+        let harness = makeTestHarness(
+            bitcoinInternalActiveAccountIndexes: [0],
+            monadInternalActiveAccountIndexes: []
+        )
+        let store = harness.store
+        await store.start()
+
+        let phrase = normalizedKnownMnemonic()
+        store.creationCoordinator.begin(entryPoint: .emptyState)
+        store.creationCoordinator.groupMode = .newGroup
+        store.creationCoordinator.action = .newInternal
+        store.creationCoordinator.step = .walletDetails
+        store.creationCoordinator.groupName = "Discovery"
+        store.creationCoordinator.seedSourceMode = .importPhrase
+        store.creationCoordinator.importedMnemonicPhrase = phrase
+        store.creationCoordinator.walletName = "Discovery BTC"
+        store.creationCoordinator.chain = .bitcoin
+        _ = await store.createWalletFromDraft()
+
+        let hasAnyMonadWallet = store.wallets.contains { wallet in
+            wallet.chain == .monad
+        }
+        #expect(hasAnyMonadWallet == false)
+
+        await harness.accountProfile.setActiveAccounts([0], for: .monad)
+        await store.discoverInternalAccountsIfNeeded()
+
+        let hasDiscoveredMonadAccountZero = store.wallets.contains { wallet in
+            wallet.chain == .monad && wallet.accountIndex == 0
+        }
+        #expect(hasDiscoveredMonadAccountZero)
+    }
+
     @MainActor
     private func makeTestStore() -> WalletSelectionStore {
         makeTestHarness().store
@@ -493,10 +807,12 @@ struct sovereignTests {
 
     @MainActor
     private func makeTestHarness(
-        seedBackup: any SeedVaultBackingUp = NoOpSeedVaultBackup(),
-        importedBackup: any ImportedSecretBackingUp = NoOpImportedSecretBackup(),
+        seedBackup: (any SeedVaultBackingUp)? = nil,
+        importedBackup: (any ImportedSecretBackingUp)? = nil,
         cloudSyncEnabled: Bool = false,
-        cloudAvailability: @escaping @Sendable () async -> CloudBackupAvailabilityState = { .available }
+        cloudAvailability: @escaping @Sendable () async -> CloudBackupAvailabilityState = { .available },
+        bitcoinInternalActiveAccountIndexes: Set<Int> = [0],
+        monadInternalActiveAccountIndexes: Set<Int> = []
     ) -> TestHarness {
         let directoryURL = URL(fileURLWithPath: NSTemporaryDirectory())
             .appendingPathComponent(UUID().uuidString, isDirectory: true)
@@ -506,16 +822,18 @@ struct sovereignTests {
         let marketPricesURL = directoryURL.appendingPathComponent("market-prices.json")
         let seedKeyStore = InMemoryVaultKeyStore(masterKey: Data(repeating: 7, count: 32))
         let importedKeyStore = InMemoryVaultKeyStore(masterKey: Data(repeating: 3, count: 32))
+        let resolvedSeedBackup = seedBackup ?? NoOpSeedVaultBackup()
+        let resolvedImportedBackup = importedBackup ?? NoOpImportedSecretBackup()
 
         let seedVaultRepository = SeedVaultRepository(
             localStore: LocalSeedVaultStore(fileURL: vaultURL),
             keyStore: seedKeyStore,
-            backup: seedBackup
+            backup: resolvedSeedBackup
         )
         let importedSecretRepository = ImportedSecretRepository(
             localStore: LocalImportedSecretStore(fileURL: importedSecretsURL),
             keyStore: importedKeyStore,
-            backup: importedBackup
+            backup: resolvedImportedBackup
         )
         let backupRestoreService = BackupRestoreService(
             seedVaultRepository: seedVaultRepository,
@@ -524,8 +842,12 @@ struct sovereignTests {
             availabilityProvider: cloudAvailability
         )
         let derivationService = InternalWalletDerivationService()
-        let bitcoinService = MockBitcoinChainService()
-        let monadService = MockMonadChainService()
+        let accountProfile = MockInternalAccountProfile(
+            bitcoinActiveAccountIndexes: bitcoinInternalActiveAccountIndexes,
+            monadActiveAccountIndexes: monadInternalActiveAccountIndexes
+        )
+        let bitcoinService = MockBitcoinChainService(accountProfile: accountProfile)
+        let monadService = MockMonadChainService(accountProfile: accountProfile)
         let marketPriceSession = URLSession(configuration: {
             let configuration = URLSessionConfiguration.ephemeral
             configuration.protocolClasses = [MockMarketPriceURLProtocol.self]
@@ -551,6 +873,11 @@ struct sovereignTests {
             seedVaultRepository: seedVaultRepository,
             importedSecretRepository: importedSecretRepository
         )
+        let discoveryService = InternalAccountDiscoveryService(
+            syncService: syncService,
+            defaultNetwork: .mainnet
+        )
+        let secretShareService = SecretShareService()
         let sendService = WalletSendService(
             bitcoinService: bitcoinService,
             monadService: monadService,
@@ -567,10 +894,12 @@ struct sovereignTests {
             backupRestoreService: backupRestoreService,
             seedVaultRepository: seedVaultRepository,
             importedSecretRepository: importedSecretRepository,
+            internalAccountDiscoveryService: discoveryService,
             derivationService: derivationService,
             runtimeCoordinator: WalletRuntimeCoordinator(syncService: syncService),
             sendService: sendService,
             marketPriceService: marketPriceService,
+            secretShareService: secretShareService,
             portfolioOverview: portfolioOverview,
             launchConfiguration: AppLaunchConfiguration(
                 resetLocalStore: true,
@@ -613,9 +942,20 @@ struct sovereignTests {
             seedVaultRepository: seedVaultRepository,
             importedSecretRepository: importedSecretRepository,
             seedKeyStore: seedKeyStore,
-            importedKeyStore: importedKeyStore
+            importedKeyStore: importedKeyStore,
+            accountProfile: accountProfile
         )
     }
+}
+
+private func testHex(_ data: Data) -> String {
+    data.map { String(format: "%02x", $0) }.joined()
+}
+
+private func normalizedKnownMnemonic() -> String {
+    InternalWalletDerivationService().normalizedMnemonicPhrase(
+        "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about"
+    )
 }
 
 private struct TestHarness {
@@ -625,6 +965,38 @@ private struct TestHarness {
     let importedSecretRepository: ImportedSecretRepository
     let seedKeyStore: InMemoryVaultKeyStore
     let importedKeyStore: InMemoryVaultKeyStore
+    let accountProfile: MockInternalAccountProfile
+}
+
+private actor MockInternalAccountProfile {
+    private var bitcoinActiveAccountIndexes: Set<Int>
+    private var monadActiveAccountIndexes: Set<Int>
+
+    init(
+        bitcoinActiveAccountIndexes: Set<Int>,
+        monadActiveAccountIndexes: Set<Int>
+    ) {
+        self.bitcoinActiveAccountIndexes = bitcoinActiveAccountIndexes
+        self.monadActiveAccountIndexes = monadActiveAccountIndexes
+    }
+
+    func isActive(chain: WalletChain, accountIndex: Int) -> Bool {
+        switch chain {
+        case .bitcoin:
+            return bitcoinActiveAccountIndexes.contains(accountIndex)
+        case .monad:
+            return monadActiveAccountIndexes.contains(accountIndex)
+        }
+    }
+
+    func setActiveAccounts(_ accountIndexes: Set<Int>, for chain: WalletChain) {
+        switch chain {
+        case .bitcoin:
+            bitcoinActiveAccountIndexes = accountIndexes
+        case .monad:
+            monadActiveAccountIndexes = accountIndexes
+        }
+    }
 }
 
 private actor MemorySeedVaultBackup: SeedVaultBackingUp {
@@ -635,7 +1007,8 @@ private actor MemorySeedVaultBackup: SeedVaultBackingUp {
     }
 
     func saveEnvelope(_ envelope: EncryptedSeedVaultEnvelope) async throws {
-        envelopes[envelope.groupID] = envelope
+        let groupID = await envelope.groupID
+        envelopes[groupID] = envelope
     }
 
     func deleteEnvelope(groupID: UUID) async throws {
@@ -651,7 +1024,8 @@ private actor MemoryImportedSecretBackup: ImportedSecretBackingUp {
     }
 
     func saveEnvelope(_ envelope: EncryptedImportedSecretEnvelope) async throws {
-        envelopes[envelope.secretID] = envelope
+        let secretID = await envelope.secretID
+        envelopes[secretID] = envelope
     }
 
     func deleteEnvelope(secretID: UUID) async throws {
@@ -700,6 +1074,8 @@ private final class MockMarketPriceURLProtocol: URLProtocol {
 }
 
 private struct MockBitcoinChainService: BitcoinChainServicing {
+    let accountProfile: MockInternalAccountProfile
+
     func refreshState(
         wallet: WalletEntryRecord,
         cachedState: WalletRuntimeStateRecord?,
@@ -721,6 +1097,15 @@ private struct MockBitcoinChainService: BitcoinChainServicing {
                 network: wallet.network
             ).address
         }
+
+        let isActiveInternalAccount: Bool
+        switch secretMaterial {
+        case .mnemonicPhrase:
+            isActiveInternalAccount = await accountProfile.isActive(chain: .bitcoin, accountIndex: wallet.accountIndex ?? 0)
+        case .importedSecret:
+            isActiveInternalAccount = true
+        }
+
         return WalletRuntimeStateRecord(
             walletID: wallet.id,
             receiveAddress: address,
@@ -728,35 +1113,39 @@ private struct MockBitcoinChainService: BitcoinChainServicing {
             balanceStatus: .synced,
             activityStatus: .synced,
             balanceSnapshot: WalletBalanceSnapshot(
-                confirmedAtomic: "125000000",
-                pendingAtomic: "50000",
+                confirmedAtomic: isActiveInternalAccount ? "125000000" : "0",
+                pendingAtomic: isActiveInternalAccount ? "50000" : "0",
                 assetSymbol: "BTC"
             ),
-            activity: [
-                WalletActivityRecord(
-                    txid: "btc-1",
-                    direction: .incoming,
-                    status: .confirmed,
-                    amountAtomic: "125000000",
-                    counterparty: "bc1qexample",
-                    timestamp: .now
-                )
-            ],
+            activity: isActiveInternalAccount
+                ? [
+                    WalletActivityRecord(
+                        txid: "btc-1",
+                        direction: .incoming,
+                        status: .confirmed,
+                        amountAtomic: "125000000",
+                        counterparty: "bc1qexample",
+                        timestamp: .now
+                    )
+                ]
+                : [],
             lastDerivedAt: .now,
             lastSyncedAt: .now,
-            bitcoinSpendableOutputs: [
-                BitcoinSpendableOutput(
-                    txid: "btc-utxo",
-                    vout: 0,
-                    valueSats: 125000000,
-                    address: address,
-                    branch: 0,
-                    index: 0,
-                    scriptPubKeyHex: "0014deadbeefdeadbeefdeadbeefdeadbeefdeadbeef",
-                    confirmed: true,
-                    blockHeight: 1
-                )
-            ]
+            bitcoinSpendableOutputs: isActiveInternalAccount
+                ? [
+                    BitcoinSpendableOutput(
+                        txid: "btc-utxo",
+                        vout: 0,
+                        valueSats: 125000000,
+                        address: address,
+                        branch: 0,
+                        index: 0,
+                        scriptPubKeyHex: "0014deadbeefdeadbeefdeadbeefdeadbeefdeadbeef",
+                        confirmed: true,
+                        blockHeight: 1
+                    )
+                ]
+                : []
         )
     }
 
@@ -814,6 +1203,8 @@ private struct MockBitcoinChainService: BitcoinChainServicing {
 }
 
 private struct MockMonadChainService: MonadChainServicing {
+    let accountProfile: MockInternalAccountProfile
+
     func refreshState(
         wallet: WalletEntryRecord,
         cachedState: WalletRuntimeStateRecord?,
@@ -832,6 +1223,15 @@ private struct MockMonadChainService: MonadChainServicing {
         case let .importedSecret(importedSecret):
             address = try derivationService.deriveImportedMonadAccount(privateKeyHex: importedSecret).address
         }
+
+        let isActiveInternalAccount: Bool
+        switch secretMaterial {
+        case .mnemonicPhrase:
+            isActiveInternalAccount = await accountProfile.isActive(chain: .monad, accountIndex: wallet.accountIndex ?? 0)
+        case .importedSecret:
+            isActiveInternalAccount = true
+        }
+
         return WalletRuntimeStateRecord(
             walletID: wallet.id,
             receiveAddress: address,
@@ -839,11 +1239,22 @@ private struct MockMonadChainService: MonadChainServicing {
             balanceStatus: .synced,
             activityStatus: .synced,
             balanceSnapshot: WalletBalanceSnapshot(
-                confirmedAtomic: "5000000000000000000",
+                confirmedAtomic: isActiveInternalAccount ? "5000000000000000000" : "0",
                 pendingAtomic: "0",
                 assetSymbol: "MON"
             ),
-            activity: [],
+            activity: isActiveInternalAccount
+                ? [
+                    WalletActivityRecord(
+                        txid: "mon-history",
+                        direction: .incoming,
+                        status: .confirmed,
+                        amountAtomic: "5000000000000000000",
+                        counterparty: "0xhistory",
+                        timestamp: .now
+                    )
+                ]
+                : [],
             lastDerivedAt: .now,
             lastSyncedAt: .now,
             monadNextNonceHex: "0x1"

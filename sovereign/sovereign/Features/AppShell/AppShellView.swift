@@ -12,6 +12,7 @@ struct AppShellView: View {
     @State private var revealedSecret: RevealedSecretPayload?
     @State private var isRevealingPhrase = false
     @State private var qrCodeAddress: QRCodePayload?
+    @State private var secretShareExportPayload: SecretShareExportPayload?
 
     var body: some View {
         NavigationStack(path: navigationPathBinding) {
@@ -31,12 +32,17 @@ struct AppShellView: View {
         .sheet(isPresented: switcherBinding) {
             WalletSwitcherView(store: store)
         }
+        .sheet(isPresented: settingsBinding) {
+            NavigationStack {
+                SettingsView(store: store)
+            }
+        }
         .sheet(isPresented: rootCreationBinding) {
             WalletCreationView(coordinator: store.creationCoordinator, store: store)
         }
         .sheet(isPresented: backupRestoreBinding) {
             NavigationStack {
-                BackupRestoreView(store: store)
+                BackupRestoreView(store: store, onDone: store.dismissBackupRestore)
             }
         }
         .sheet(isPresented: sendComposerBinding) {
@@ -47,6 +53,9 @@ struct AppShellView: View {
         }
         .sheet(item: qrCodeBinding) { payload in
             ReceiveQRCodeSheet(address: payload.address, title: payload.title)
+        }
+        .sheet(item: secretShareExportBinding) { payload in
+            SecretShareExportView(payload: payload, secretShareService: store.secretShareService)
         }
     }
 
@@ -74,6 +83,7 @@ struct AppShellView: View {
                     walletValueSeries: store.portfolioOverview.series(for: walletID),
                     isSyncing: store.isSyncing(walletID: wallet.id),
                     secretRevealAction: secretRevealAction(for: group, wallet: wallet),
+                    secretShareExportAction: secretShareExportAction(for: group, wallet: wallet),
                     onShowQRCode: { address in
                         qrCodeAddress = QRCodePayload(address: address, title: wallet.name)
                     }
@@ -95,6 +105,13 @@ struct AppShellView: View {
         Binding(
             get: { store.isPresentingRootCreation },
             set: { store.isPresentingRootCreation = $0 }
+        )
+    }
+
+    private var settingsBinding: Binding<Bool> {
+        Binding(
+            get: { store.isPresentingSettings },
+            set: { store.isPresentingSettings = $0 }
         )
     }
 
@@ -132,39 +149,49 @@ struct AppShellView: View {
         )
     }
 
+    private var secretShareExportBinding: Binding<SecretShareExportPayload?> {
+        Binding(
+            get: { secretShareExportPayload },
+            set: { secretShareExportPayload = $0 }
+        )
+    }
+
     @ToolbarContentBuilder
     private func navigationToolbar() -> some ToolbarContent {
         if store.walletNavigationPath.isEmpty {
             ToolbarItem(placement: .topBarLeading) {
-                Button(action: store.presentBackupRestore) {
-                    Image(systemName: "icloud")
-                        .font(.headline)
+                Button(action: store.presentSwitcher) {
+                    WalletIconGlassLabel(systemName: "square.stack.3d.up.fill")
                 }
-                .buttonStyle(.glass)
-                .foregroundStyle(.primary)
-                .accessibilityIdentifier("backup-restore-button")
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("wallet-switcher-button")
             }
-        }
 
-        ToolbarItem(placement: .topBarTrailing) {
-            Button(action: store.presentSwitcher) {
-                Image(systemName: "square.stack.3d.up.fill")
-                    .font(.headline)
+            ToolbarItem(placement: .topBarTrailing) {
+                Button(action: store.presentSettings) {
+                    WalletIconGlassLabel(systemName: "gearshape")
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("settings-button")
             }
-            .buttonStyle(.glass)
-            .foregroundStyle(.primary)
-            .accessibilityIdentifier("wallet-switcher-button")
         }
     }
 
-    private func secretRevealAction(for group: CustodyGroupRecord, wallet: WalletEntryRecord) -> SecretRevealAction? {
+    private func secretRevealAction(for group: CustodyGroupRecord, wallet: WalletEntryRecord) -> SecretMenuAction? {
         if group.kind == .internalSeed {
-            return SecretRevealAction(label: "Reveal recovery phrase", handler: revealRecoveryPhrase)
+            return SecretMenuAction(label: "Reveal recovery phrase", handler: revealRecoveryPhrase)
         }
         if group.kind == .imported, wallet.provisioningState == .importedBacked {
-            return SecretRevealAction(label: "Reveal imported key", handler: revealImportedSecret)
+            return SecretMenuAction(label: "Reveal imported key", handler: revealImportedSecret)
         }
         return nil
+    }
+
+    private func secretShareExportAction(for group: CustodyGroupRecord, wallet: WalletEntryRecord) -> SecretMenuAction? {
+        guard group.kind == .internalSeed, wallet.provisioningState == .seedBacked else {
+            return nil
+        }
+        return SecretMenuAction(label: "Export secret shares", handler: exportSecretShares)
     }
 
     private func revealRecoveryPhrase() {
@@ -188,6 +215,22 @@ struct AppShellView: View {
             let secret = await store.revealImportedSecretForSelectedWallet()
             await MainActor.run {
                 revealedSecret = secret.map { RevealedSecretPayload(title: "Imported private key", secretValue: $0) }
+                isRevealingPhrase = false
+            }
+        }
+    }
+
+    private func exportSecretShares() {
+        guard !isRevealingPhrase else { return }
+        guard let selectedGroup = store.selectedGroup else { return }
+        isRevealingPhrase = true
+
+        Task {
+            let phrase = await store.revealRecoveryPhraseForSelectedWallet()
+            await MainActor.run {
+                secretShareExportPayload = phrase.map {
+                    SecretShareExportPayload(groupName: selectedGroup.name, normalizedPhrase: $0)
+                }
                 isRevealingPhrase = false
             }
         }

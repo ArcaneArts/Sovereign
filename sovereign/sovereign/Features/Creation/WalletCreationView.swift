@@ -43,6 +43,8 @@ struct WalletCreationView: View {
                         GroupDetailsStepView(coordinator: coordinator, focusedField: $focusedField)
                     case .seedDetails:
                         SeedDetailsStepView(coordinator: coordinator, store: store)
+                    case .shareRecovery:
+                        SecretShareRecoveryStepView(coordinator: coordinator, store: store)
                     case .walletDetails:
                         WalletDetailsStepView(
                             coordinator: coordinator,
@@ -131,6 +133,8 @@ struct WalletCreationView: View {
             return "Name the group"
         case .seedDetails:
             return "Set up the seed"
+        case .shareRecovery:
+            return "Add secret shares"
         case .walletDetails:
             return "Create the wallet"
         }
@@ -145,7 +149,9 @@ struct WalletCreationView: View {
         case .groupDetails:
             return "Set up the group first, then we’ll create its first wallet."
         case .seedDetails:
-            return "Create or import the recovery phrase for this internal group."
+            return "Create, import, or reconstruct the recovery phrase for this internal group."
+        case .shareRecovery:
+            return "Scan or paste share codes until the recovery phrase is reconstructed."
         case .walletDetails:
             return "Finish the wallet details for the selected chain."
         }
@@ -164,7 +170,7 @@ struct WalletCreationView: View {
         switch coordinator.step {
         case .groupMode, .action:
             return false
-        case .groupDetails, .seedDetails, .walletDetails:
+        case .groupDetails, .seedDetails, .shareRecovery, .walletDetails:
             return true
         }
     }
@@ -182,6 +188,8 @@ struct WalletCreationView: View {
                 return store.derivationService.validateMnemonicPhrase(coordinator.importedMnemonicPhrase)
             }
             return coordinator.canAdvanceFromSeedDetails
+        case .shareRecovery:
+            return coordinator.canAdvanceFromShareRecovery
         case .walletDetails:
             if coordinator.action?.targetGroupKind == .imported {
                 return coordinator.canCreate
@@ -209,6 +217,8 @@ struct WalletCreationView: View {
         case .groupDetails:
             coordinator.step = coordinator.action == .newInternal ? .seedDetails : .walletDetails
         case .seedDetails:
+            coordinator.step = coordinator.seedSourceMode == .combineShares ? .shareRecovery : .walletDetails
+        case .shareRecovery:
             coordinator.step = .walletDetails
         case .walletDetails:
             isCreatingWallet = true
@@ -237,8 +247,12 @@ struct WalletCreationView: View {
             coordinator.step = .action
         case .seedDetails:
             coordinator.step = .groupDetails
+        case .shareRecovery:
+            coordinator.step = .seedDetails
         case .walletDetails:
-            if coordinator.action == .newInternal {
+            if coordinator.action == .newInternal, coordinator.seedSourceMode == .combineShares {
+                coordinator.step = .shareRecovery
+            } else if coordinator.action == .newInternal {
                 coordinator.step = .seedDetails
             } else {
                 coordinator.step = coordinator.action?.requiresNewGroup == true ? .groupDetails : .action
@@ -266,6 +280,7 @@ struct WalletCreationView: View {
         coordinator.generatedMnemonicPhrase = ""
         coordinator.importedMnemonicPhrase = ""
         coordinator.didConfirmGeneratedPhrase = false
+        coordinator.shareRecovery.reset()
         coordinator.importedSecret = ""
         coordinator.step = .action
     }
@@ -278,6 +293,7 @@ struct WalletCreationView: View {
         coordinator.generatedMnemonicPhrase = ""
         coordinator.importedMnemonicPhrase = ""
         coordinator.didConfirmGeneratedPhrase = false
+        coordinator.shareRecovery.reset()
         coordinator.importedSecret = ""
         if action.requiresNewGroup == false {
             coordinator.groupDetailLabel = ""
@@ -292,7 +308,7 @@ struct WalletCreationView: View {
                 focusedField = .groupName
             case .walletDetails:
                 focusedField = .walletName
-            case .groupMode, .action, .seedDetails:
+            case .groupMode, .action, .seedDetails, .shareRecovery:
                 focusedField = nil
             }
         }

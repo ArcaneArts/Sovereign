@@ -15,6 +15,7 @@ enum WalletStoreFactory {
             ? CloudKitMetadataSync()
             : NoOpMetadataSync()
         let derivationService = InternalWalletDerivationService()
+        let secretShareService = SecretShareService()
         let marketPriceService = MarketPriceService(configuration: configuration.marketPrices)
         let portfolioOverview = PortfolioOverviewStore(
             aggregationService: PortfolioAggregationService(marketPriceService: marketPriceService)
@@ -41,10 +42,15 @@ enum WalletStoreFactory {
             backupRestoreService: backupRestoreService,
             seedVaultRepository: seedVaultRepository,
             importedSecretRepository: importedSecretRepository,
+            internalAccountDiscoveryService: InternalAccountDiscoveryService(
+                syncService: services.syncService,
+                defaultNetwork: configuration.defaultNetwork
+            ),
             derivationService: derivationService,
             runtimeCoordinator: WalletRuntimeCoordinator(syncService: services.syncService),
             sendService: services.sendService,
             marketPriceService: marketPriceService,
+            secretShareService: secretShareService,
             portfolioOverview: portfolioOverview,
             launchConfiguration: configuration,
             authenticator: LocalDeviceAuthenticator()
@@ -59,6 +65,7 @@ enum WalletStoreFactory {
     ) -> WalletSelectionStore {
         let configuration = configuration ?? .current()
         let derivationService = InternalWalletDerivationService()
+        let secretShareService = SecretShareService()
         let marketPriceService = MarketPriceService(
             configuration: configuration.marketPrices,
             localStore: LocalMarketPriceStore(
@@ -104,10 +111,15 @@ enum WalletStoreFactory {
             backupRestoreService: backupRestoreService,
             seedVaultRepository: seedVaultRepository,
             importedSecretRepository: importedSecretRepository,
+            internalAccountDiscoveryService: InternalAccountDiscoveryService(
+                syncService: services.syncService,
+                defaultNetwork: configuration.defaultNetwork
+            ),
             derivationService: derivationService,
             runtimeCoordinator: WalletRuntimeCoordinator(syncService: services.syncService),
             sendService: services.sendService,
             marketPriceService: marketPriceService,
+            secretShareService: secretShareService,
             portfolioOverview: portfolioOverview,
             launchConfiguration: AppLaunchConfiguration(
                 resetLocalStore: resetLocalStore,

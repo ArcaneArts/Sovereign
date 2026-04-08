@@ -329,27 +329,33 @@ actor LiveMonadChainService: MonadChainServicing {
         privateKey: Data
     ) throws -> String {
         let toBytes = try Data(hexString: String(toAddress.dropFirst(2)))
-        let unsignedFields: [Data] = [
-            ChainAmount.data(fromDecimalString: chainIDDecimal),
-            ChainAmount.data(fromDecimalString: nonceDecimal),
-            ChainAmount.data(fromDecimalString: maxPriorityFeePerGasDecimal),
-            ChainAmount.data(fromDecimalString: maxFeePerGasDecimal),
-            ChainAmount.data(fromDecimalString: gasLimitDecimal),
-            toBytes,
-            ChainAmount.data(fromDecimalString: valueDecimal),
-            Data(),
-            rlpList([]),
+        let unsignedFields: [MonadRLPItem] = [
+            .bytes(evmQuantityData(fromDecimalString: chainIDDecimal)),
+            .bytes(evmQuantityData(fromDecimalString: nonceDecimal)),
+            .bytes(evmQuantityData(fromDecimalString: maxPriorityFeePerGasDecimal)),
+            .bytes(evmQuantityData(fromDecimalString: maxFeePerGasDecimal)),
+            .bytes(evmQuantityData(fromDecimalString: gasLimitDecimal)),
+            .bytes(toBytes),
+            .bytes(evmQuantityData(fromDecimalString: valueDecimal)),
+            .bytes(Data()),
+            .list([]),
         ]
 
-        let sighashPayload = Data([0x02]) + rlpList(unsignedFields)
+        let sighashPayload = Data([0x02]) + MonadRLP.encode(.list(unsignedFields))
         let messageHash = sighashPayload.keccak256
         let signature = try MonadSigner.sign(messageHash: messageHash, privateKey: privateKey)
         let signedFields = unsignedFields + [
-            ChainAmount.data(fromDecimalString: String(signature.yParity)),
-            Data(signature.r),
-            Data(signature.s),
+            .bytes(evmQuantityData(fromDecimalString: String(signature.yParity))),
+            .bytes(Data(signature.r)),
+            .bytes(Data(signature.s)),
         ]
-        return "0x" + (Data([0x02]) + rlpList(signedFields)).hexString
+        return "0x" + (Data([0x02]) + MonadRLP.encode(.list(signedFields))).hexString
+    }
+
+    private func evmQuantityData(fromDecimalString value: String) -> Data {
+        let normalized = ChainAmount.normalizedAtomic(value)
+        guard normalized != "0" else { return Data() }
+        return ChainAmount.data(fromDecimalString: normalized)
     }
 
     private func fetchHistory(address: String, network: WalletNetwork) async throws -> [WalletActivityRecord] {
@@ -681,32 +687,44 @@ private struct BlockscoutAddressTransaction: Decodable {
     }
 }
 
-private func rlpList(_ values: [Data]) -> Data {
-    let payload = values.reduce(into: Data()) { $0.append(rlpEncode($1)) }
-    return rlpPrefix(offset: 0xc0, payload: payload)
+enum MonadRLPItem {
+    case bytes(Data)
+    case list([MonadRLPItem])
 }
 
-private func rlpEncode(_ value: Data) -> Data {
-    if value.count == 1, let byte = value.first, byte < 0x80 {
-        return value
+enum MonadRLP {
+    static func encode(_ item: MonadRLPItem) -> Data {
+        switch item {
+        case let .bytes(value):
+            return encodeBytes(value)
+        case let .list(values):
+            let payload = values.reduce(into: Data()) { $0.append(encode($1)) }
+            return prefix(offset: 0xc0, payload: payload)
+        }
     }
-    return rlpPrefix(offset: 0x80, payload: value)
-}
 
-private func rlpPrefix(offset: UInt8, payload: Data) -> Data {
-    if payload.count <= 55 {
-        return Data([offset + UInt8(payload.count)]) + payload
+    private static func encodeBytes(_ value: Data) -> Data {
+        if value.count == 1, let byte = value.first, byte < 0x80 {
+            return value
+        }
+        return prefix(offset: 0x80, payload: value)
     }
-    let lengthData = lengthBytes(payload.count)
-    return Data([offset + 55 + UInt8(lengthData.count)]) + lengthData + payload
-}
 
-private func lengthBytes(_ value: Int) -> Data {
-    var current = value
-    var bytes: [UInt8] = []
-    repeat {
-        bytes.insert(UInt8(current & 0xff), at: 0)
-        current >>= 8
-    } while current > 0
-    return Data(bytes)
+    private static func prefix(offset: UInt8, payload: Data) -> Data {
+        if payload.count <= 55 {
+            return Data([offset + UInt8(payload.count)]) + payload
+        }
+        let lengthData = lengthBytes(payload.count)
+        return Data([offset + 55 + UInt8(lengthData.count)]) + lengthData + payload
+    }
+
+    private static func lengthBytes(_ value: Int) -> Data {
+        var current = value
+        var bytes: [UInt8] = []
+        repeat {
+            bytes.insert(UInt8(current & 0xff), at: 0)
+            current >>= 8
+        } while current > 0
+        return Data(bytes)
+    }
 }

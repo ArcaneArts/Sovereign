@@ -37,7 +37,8 @@ struct SelectedWalletView: View {
     let runtimeState: WalletRuntimeStateRecord?
     let walletValueSeries: WalletValueSeries?
     let isSyncing: Bool
-    let secretRevealAction: SecretRevealAction?
+    let secretRevealAction: SecretMenuAction?
+    let secretShareExportAction: SecretMenuAction?
     let onShowQRCode: (String) -> Void
     @State private var renameTarget: WalletDetailRenameTarget?
     @State private var renameDraft = ""
@@ -82,6 +83,12 @@ struct SelectedWalletView: View {
                         }
                     }
 
+                    if let secretShareExportAction {
+                        Button(secretShareExportAction.label) {
+                            secretShareExportAction.handler()
+                        }
+                    }
+
                     Menu("Group") {
                         Button("Rename Group") {
                             renameTarget = WalletDetailRenameTarget(kind: .group, entityID: group.id, currentName: group.name)
@@ -122,8 +129,7 @@ struct SelectedWalletView: View {
                         }
                     }
                 } label: {
-                    Image(systemName: "ellipsis.circle")
-                        .font(.title3)
+                    WalletIconGlassLabel(systemName: "ellipsis", font: .title3, dimension: 38)
                 }
                 .buttonStyle(.plain)
             }

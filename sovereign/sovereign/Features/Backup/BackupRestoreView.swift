@@ -9,6 +9,7 @@ import SwiftUI
 
 struct BackupRestoreView: View {
     @Bindable var store: WalletSelectionStore
+    let onDone: (() -> Void)?
 
     var body: some View {
         ScrollView {
@@ -27,8 +28,10 @@ struct BackupRestoreView: View {
         .navigationTitle("Backup & Restore")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button("Done", action: store.dismissBackupRestore)
+            if let onDone {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Done", action: onDone)
+                }
             }
         }
     }

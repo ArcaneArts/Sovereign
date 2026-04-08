@@ -21,6 +21,10 @@ extension WalletSelectionStore {
                 guard derivationService.validateMnemonicPhrase(creationCoordinator.importedMnemonicPhrase) else {
                     return false
                 }
+            case .combineShares:
+                guard derivationService.validateMnemonicPhrase(creationCoordinator.shareRecovery.recoveredMnemonicPhrase) else {
+                    return false
+                }
             }
         }
 
@@ -224,6 +228,10 @@ extension WalletSelectionStore {
         persistMetadata()
         await persistLocalOnly()
 
+        if action.targetGroupKind == .internalSeed {
+            await discoverInternalAccountsIfNeeded(for: group.id)
+        }
+
         if creationCoordinator.entryPoint == .emptyState {
             dismissRootCreation()
         } else {
@@ -272,6 +280,8 @@ extension WalletSelectionStore {
             return derivationService.normalizedMnemonicPhrase(creationCoordinator.generatedMnemonicPhrase)
         case .importPhrase:
             return derivationService.normalizedMnemonicPhrase(creationCoordinator.importedMnemonicPhrase)
+        case .combineShares:
+            return derivationService.normalizedMnemonicPhrase(creationCoordinator.shareRecovery.recoveredMnemonicPhrase)
         case nil:
             return ""
         }

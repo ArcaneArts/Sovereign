@@ -85,6 +85,7 @@ extension WalletSelectionStore {
     func prepareSendQuote() async {
         sendComposer.errorMessage = nil
         sendComposer.quote = nil
+        sendComposer.submittedTransaction = nil
         sendComposer.isPreparing = true
 
         do {
@@ -133,8 +134,13 @@ extension WalletSelectionStore {
                 upsertRuntimeState(state)
             }
 
-            sendComposer.reset()
-            sendComposer.isPresented = false
+            sendComposer.quote = nil
+            sendComposer.errorMessage = nil
+            sendComposer.submittedTransaction = SubmittedTransactionSummary(
+                txid: result.txid,
+                explorerURL: transactionExplorerURL(for: request.wallet, txid: result.txid),
+                explorerLabel: transactionExplorerLabel(for: request.wallet)
+            )
             scheduleRefreshes()
         } catch {
             sendComposer.errorMessage = error.localizedDescription
@@ -187,6 +193,27 @@ extension WalletSelectionStore {
             useMaxAmount: sendComposer.useMaxAmount,
             feeTier: sendComposer.feeTier
         )
+    }
+
+    func transactionExplorerURL(for wallet: WalletEntryRecord, txid: String) -> URL? {
+        switch wallet.chain {
+        case .bitcoin:
+            return nil
+        case .monad:
+            let base = wallet.network == .testnet
+                ? "https://testnet.monadscan.com"
+                : "https://monadscan.com"
+            return URL(string: "\(base)/tx/\(txid)")
+        }
+    }
+
+    func transactionExplorerLabel(for wallet: WalletEntryRecord) -> String? {
+        switch wallet.chain {
+        case .bitcoin:
+            return nil
+        case .monad:
+            return "View on MonadScan"
+        }
     }
 
     func formattedAtomic(

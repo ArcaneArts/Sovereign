@@ -347,7 +347,7 @@ enum GroupBackupStatus: String, Codable, Sendable {
     var shortLabel: String {
         switch self {
         case .backedUp:
-            return "Backup ready"
+            return "Backed Up"
         case .pendingBackup:
             return "Backup pending"
         case .backupFailed:
@@ -915,6 +915,42 @@ struct WalletRuntimeStateRecord: Identifiable, Codable, Hashable, Sendable {
         monadLastBlockNumberHex = try container.decodeIfPresent(String.self, forKey: .monadLastBlockNumberHex)
         sendState = try container.decodeIfPresent(WalletSendState.self, forKey: .sendState) ?? .idle
         lastSendErrorDescription = try container.decodeIfPresent(String.self, forKey: .lastSendErrorDescription)
+    }
+}
+
+extension WalletRuntimeStateRecord {
+    func withWalletID(_ walletID: UUID) -> WalletRuntimeStateRecord {
+        WalletRuntimeStateRecord(
+            walletID: walletID,
+            receiveAddress: receiveAddress,
+            secondaryReceiveAddress: secondaryReceiveAddress,
+            receiveAddressStatus: receiveAddressStatus,
+            balanceStatus: balanceStatus,
+            activityStatus: activityStatus,
+            balanceSnapshot: balanceSnapshot,
+            onChainBalanceSnapshot: onChainBalanceSnapshot,
+            lightningBalanceSnapshot: lightningBalanceSnapshot,
+            activity: activity,
+            lightningStatus: lightningStatus,
+            lightningActivity: lightningActivity,
+            lightningInvoiceRequest: lightningInvoiceRequest,
+            lightningReceiveStatus: lightningReceiveStatus,
+            lightningLastErrorDescription: lightningLastErrorDescription,
+            lastDerivedAt: lastDerivedAt,
+            lastSyncedAt: lastSyncedAt,
+            lastSyncErrorDescription: lastSyncErrorDescription,
+            bitcoinExternalReceiveIndex: bitcoinExternalReceiveIndex,
+            bitcoinChangeIndex: bitcoinChangeIndex,
+            bitcoinScannedExternalUpperBound: bitcoinScannedExternalUpperBound,
+            bitcoinScannedChangeUpperBound: bitcoinScannedChangeUpperBound,
+            bitcoinLastBlockHeight: bitcoinLastBlockHeight,
+            bitcoinLastBlockHash: bitcoinLastBlockHash,
+            bitcoinSpendableOutputs: bitcoinSpendableOutputs,
+            monadNextNonceHex: monadNextNonceHex,
+            monadLastBlockNumberHex: monadLastBlockNumberHex,
+            sendState: sendState,
+            lastSendErrorDescription: lastSendErrorDescription
+        )
     }
 }
 
