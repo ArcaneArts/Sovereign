@@ -380,6 +380,44 @@ struct sovereignTests {
 
     @MainActor
     @Test
+    func portfolioOverviewDeduplicatesImportedWalletsAcrossGroups() async throws {
+        let store = makeTestStore()
+        await store.start()
+
+        let duplicatedSecret = "0x4c0883a69102937d6231471b5dbb6204fe512961708279ad9d4f0f8c1227bc5f"
+
+        for groupName in ["Imports A", "Imports B"] {
+            store.creationCoordinator.begin(entryPoint: .emptyState)
+            store.creationCoordinator.groupMode = .newGroup
+            store.creationCoordinator.action = .newImported
+            store.creationCoordinator.step = .walletDetails
+            store.creationCoordinator.groupName = groupName
+            store.creationCoordinator.chain = .monad
+            store.creationCoordinator.walletName = "Shared MON"
+            store.creationCoordinator.importedSecret = duplicatedSecret
+            _ = await store.createWalletFromDraft()
+        }
+
+        for wallet in store.wallets {
+            await store.refresh(wallet: wallet, showLoading: false)
+        }
+
+        guard let snapshot = store.portfolioOverview.snapshot else {
+            Issue.record("Expected portfolio snapshot")
+            return
+        }
+
+        #expect(store.wallets.count == 2)
+        #expect(snapshot.walletSeries.count == 2)
+        #expect(snapshot.slices.count == 1)
+
+        let singleSliceValue = snapshot.slices.first?.currentValueUSD ?? 0
+        #expect(abs(snapshot.totalValueUSD - singleSliceValue) < 0.0001)
+        #expect(abs((snapshot.totalSeries.last?.valueUSD ?? 0) - singleSliceValue) < 0.0001)
+    }
+
+    @MainActor
+    @Test
     func manualRestoreReplacesLocalInternalSeedWithCloudBackup() async throws {
         let seedBackup = MemorySeedVaultBackup()
         let harness = makeTestHarness(

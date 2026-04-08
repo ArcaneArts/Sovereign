@@ -28,6 +28,7 @@ actor PortfolioAggregationService {
         }
 
         let runtimeLookup = Dictionary(uniqueKeysWithValues: runtimeStates.map { ($0.walletID, $0) })
+        let walletLookup = Dictionary(uniqueKeysWithValues: liveWallets.map { ($0.id, $0) })
         let chains = Array(Set(liveWallets.map(\.chain))).sorted { $0.rawValue < $1.rawValue }
         let spotQuotes = try await marketPriceService.spotQuotes(for: chains)
         let historicalPrices = try await marketPriceService.historicalPrices(for: chains, range: range, now: now)
@@ -45,7 +46,13 @@ actor PortfolioAggregationService {
         }
         .sorted { $0.currentValueUSD > $1.currentValueUSD }
 
-        let slices = walletSeries.map {
+        let statisticsSeries = deduplicatedStatisticsSeries(
+            from: walletSeries,
+            walletLookup: walletLookup,
+            runtimeLookup: runtimeLookup
+        )
+
+        let slices = statisticsSeries.map {
             PortfolioSlice(
                 walletID: $0.walletID,
                 walletName: $0.walletName,
@@ -54,9 +61,9 @@ actor PortfolioAggregationService {
                 currentBalanceDisplay: $0.currentBalanceDisplay
             )
         }
-        let totalSeries = aggregateTotalSeries(from: walletSeries, range: range, now: now)
+        let totalSeries = aggregateTotalSeries(from: statisticsSeries, range: range, now: now)
         let totalValueUSD = slices.reduce(0) { $0 + $1.currentValueUSD }
-        let total24hChangePercentage = aggregate24hChange(for: walletSeries)
+        let total24hChangePercentage = aggregate24hChange(for: statisticsSeries)
 
         return PortfolioSnapshot(
             range: range,
@@ -216,5 +223,99 @@ actor PortfolioAggregationService {
             maximumFractionDigits: chain.decimals
         )
         return NSDecimalNumber(string: display).doubleValue
+    }
+
+    private func deduplicatedStatisticsSeries(
+        from walletSeries: [WalletValueSeries],
+        walletLookup: [UUID: WalletEntryRecord],
+        runtimeLookup: [UUID: WalletRuntimeStateRecord]
+    ) -> [WalletValueSeries] {
+        var representativeByIdentity: [String: WalletValueSeries] = [:]
+
+        for series in walletSeries {
+            let identity = portfolioStatisticsIdentity(
+                for: walletLookup[series.walletID],
+                runtimeState: runtimeLookup[series.walletID],
+                walletID: series.walletID
+            )
+
+            guard let existing = representativeByIdentity[identity] else {
+                representativeByIdentity[identity] = series
+                continue
+            }
+
+            if shouldPreferStatisticsRepresentative(
+                candidate: series,
+                existing: existing,
+                walletLookup: walletLookup,
+                runtimeLookup: runtimeLookup
+            ) {
+                representativeByIdentity[identity] = series
+            }
+        }
+
+        return representativeByIdentity.values.sorted { $0.currentValueUSD > $1.currentValueUSD }
+    }
+
+    private func portfolioStatisticsIdentity(
+        for wallet: WalletEntryRecord?,
+        runtimeState: WalletRuntimeStateRecord?,
+        walletID: UUID
+    ) -> String {
+        let canonicalAddress = (
+            wallet?.primaryReceiveAddress ??
+            wallet?.secondaryReceiveAddress ??
+            runtimeState?.receiveAddress ??
+            runtimeState?.secondaryReceiveAddress
+        )?
+        .trimmingCharacters(in: .whitespacesAndNewlines)
+        .lowercased()
+
+        guard
+            let wallet,
+            let canonicalAddress,
+            canonicalAddress.isEmpty == false
+        else {
+            return "wallet:\(walletID.uuidString.lowercased())"
+        }
+
+        return [
+            wallet.chain.rawValue,
+            wallet.network.rawValue,
+            canonicalAddress,
+        ].joined(separator: "|")
+    }
+
+    private func shouldPreferStatisticsRepresentative(
+        candidate: WalletValueSeries,
+        existing: WalletValueSeries,
+        walletLookup: [UUID: WalletEntryRecord],
+        runtimeLookup: [UUID: WalletRuntimeStateRecord]
+    ) -> Bool {
+        if candidate.currentValueUSD != existing.currentValueUSD {
+            return candidate.currentValueUSD > existing.currentValueUSD
+        }
+
+        if candidate.points.count != existing.points.count {
+            return candidate.points.count > existing.points.count
+        }
+
+        let candidateSyncedAt = runtimeLookup[candidate.walletID]?.lastSyncedAt ?? .distantPast
+        let existingSyncedAt = runtimeLookup[existing.walletID]?.lastSyncedAt ?? .distantPast
+        if candidateSyncedAt != existingSyncedAt {
+            return candidateSyncedAt > existingSyncedAt
+        }
+
+        let candidateTouchedAt = walletLookup[candidate.walletID]?.lastOpenedAt
+            ?? walletLookup[candidate.walletID]?.modifiedAt
+            ?? .distantPast
+        let existingTouchedAt = walletLookup[existing.walletID]?.lastOpenedAt
+            ?? walletLookup[existing.walletID]?.modifiedAt
+            ?? .distantPast
+        if candidateTouchedAt != existingTouchedAt {
+            return candidateTouchedAt > existingTouchedAt
+        }
+
+        return candidate.walletID.uuidString < existing.walletID.uuidString
     }
 }
