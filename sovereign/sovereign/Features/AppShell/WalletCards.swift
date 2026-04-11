@@ -48,7 +48,7 @@ struct WalletHeroCard: View {
                 Spacer()
             }
 
-            if wallet.isLiveProvisioned && group.kind != .hardware {
+            if wallet.isLiveProvisioned {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack(alignment: .center) {
                         Text(store.formattedPrimaryBalance(for: wallet, runtimeState: runtimeState))
@@ -72,6 +72,12 @@ struct WalletHeroCard: View {
                     Text(syncStatusText)
                         .font(.subheadline)
                         .foregroundStyle(WalletTheme.secondaryText)
+
+                    if group.kind == .hardware {
+                        Text("Watch-only hardware import. Receive and sync are live now; PSBT signing support ships in the next hardware block.")
+                            .font(.footnote)
+                            .foregroundStyle(WalletTheme.secondaryText)
+                    }
 
                     actionRow
                 }
@@ -130,6 +136,8 @@ struct WalletHeroCard: View {
             return "Seed-backed"
         case .importedBacked:
             return "Imported"
+        case .hardwareWatchOnly:
+            return "Watch-only"
         case .stub:
             return "Placeholder"
         }

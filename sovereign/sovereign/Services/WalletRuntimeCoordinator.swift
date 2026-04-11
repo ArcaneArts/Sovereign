@@ -43,7 +43,7 @@ actor WalletRuntimeCoordinator {
         group: CustodyGroupRecord?
     ) -> WalletRuntimeStateRecord {
         let isProvisionedRuntime = switch (group?.kind, wallet.provisioningState) {
-        case (.internalSeed, .seedBacked), (.imported, .importedBacked):
+        case (.internalSeed, .seedBacked), (.imported, .importedBacked), (.hardware, .hardwareWatchOnly):
             true
         default:
             false

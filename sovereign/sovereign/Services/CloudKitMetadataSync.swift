@@ -227,6 +227,13 @@ actor CloudKitMetadataSync: WalletMetadataSyncing {
         record["primaryReceiveAddress"] = wallet.primaryReceiveAddress as? CKRecordValue
         record["secondaryDerivationTemplate"] = wallet.secondaryDerivationTemplate?.rawValue as? CKRecordValue
         record["secondaryReceiveAddress"] = wallet.secondaryReceiveAddress as? CKRecordValue
+        record["hardwareImportKind"] = wallet.hardwarePublicAccount?.importKind.rawValue as? CKRecordValue
+        record["hardwareNormalizedPayload"] = wallet.hardwarePublicAccount?.normalizedPayload as? CKRecordValue
+        record["hardwareAccountXpub"] = wallet.hardwarePublicAccount?.accountXpub as? CKRecordValue
+        record["hardwareAccountFingerprint"] = wallet.hardwarePublicAccount?.accountFingerprint as? CKRecordValue
+        record["hardwareAccountIndex"] = wallet.hardwarePublicAccount?.accountIndex as? CKRecordValue
+        record["hardwareReceiveDescriptor"] = wallet.hardwarePublicAccount?.receiveDescriptor as? CKRecordValue
+        record["hardwareChangeDescriptor"] = wallet.hardwarePublicAccount?.changeDescriptor as? CKRecordValue
         record["isArchived"] = wallet.isArchived as CKRecordValue
         record["archivedAt"] = wallet.archivedAt as NSDate?
         record["createdAt"] = wallet.createdAt as NSDate
@@ -316,6 +323,7 @@ actor CloudKitMetadataSync: WalletMetadataSyncing {
             primaryReceiveAddress: record["primaryReceiveAddress"] as? String,
             secondaryDerivationTemplate: (record["secondaryDerivationTemplate"] as? String).flatMap(WalletDerivationTemplate.init(rawValue:)),
             secondaryReceiveAddress: record["secondaryReceiveAddress"] as? String,
+            hardwarePublicAccount: makeHardwarePublicAccount(from: record),
             isArchived: boolValue(from: record["isArchived"]),
             archivedAt: record["archivedAt"] as? Date,
             createdAt: createdAt,
@@ -418,5 +426,26 @@ actor CloudKitMetadataSync: WalletMetadataSyncing {
 
         let selectedWalletID = (record["selectedWalletID"] as? String).flatMap(UUID.init(uuidString:))
         return WalletSelectionRecord(selectedWalletID: selectedWalletID, modifiedAt: modifiedAt)
+    }
+
+    private func makeHardwarePublicAccount(from record: CKRecord) -> HardwarePublicAccountMetadata? {
+        guard
+            let rawImportKind = record["hardwareImportKind"] as? String,
+            let importKind = HardwarePublicAccountImportKind(rawValue: rawImportKind),
+            let normalizedPayload = record["hardwareNormalizedPayload"] as? String,
+            let accountXpub = record["hardwareAccountXpub"] as? String
+        else {
+            return nil
+        }
+
+        return HardwarePublicAccountMetadata(
+            importKind: importKind,
+            normalizedPayload: normalizedPayload,
+            accountXpub: accountXpub,
+            accountFingerprint: record["hardwareAccountFingerprint"] as? String,
+            accountIndex: record["hardwareAccountIndex"] as? Int,
+            receiveDescriptor: record["hardwareReceiveDescriptor"] as? String,
+            changeDescriptor: record["hardwareChangeDescriptor"] as? String
+        )
     }
 }

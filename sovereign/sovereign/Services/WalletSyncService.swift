@@ -102,6 +102,17 @@ actor WalletSyncService {
                 )
             }
             secretMaterial = .importedSecret(importedRecord.normalizedSecret)
+        case (.hardware, .hardwareWatchOnly):
+            guard let hardwarePublicAccount = wallet.hardwarePublicAccount else {
+                return WalletRuntimeStateRecord(
+                    walletID: wallet.id,
+                    receiveAddressStatus: .unavailable,
+                    balanceStatus: .unavailable,
+                    activityStatus: .unavailable,
+                    lastSyncErrorDescription: "Hardware account metadata unavailable."
+                )
+            }
+            secretMaterial = .hardwarePublicAccount(hardwarePublicAccount)
         default:
             return WalletRuntimeStateRecord(
                 walletID: wallet.id,

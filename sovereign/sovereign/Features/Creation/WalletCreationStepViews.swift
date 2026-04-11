@@ -201,6 +201,7 @@ struct WalletDetailsStepView: View {
     @Bindable var store: WalletSelectionStore
     let groups: [CustodyGroupRecord]
     let focusedField: FocusState<CreationFocusedField?>.Binding
+    @State private var isPresentingHardwareScanner = false
 
     var body: some View {
         Form {
@@ -214,12 +215,16 @@ struct WalletDetailsStepView: View {
                 .accessibilityIdentifier("existing-group-picker")
             }
 
-            Picker("Chain", selection: $coordinator.chain) {
-                ForEach(WalletChain.allCases) { chain in
-                    Text(chain.label).tag(chain)
+            if isHardwareAction {
+                hardwareImportSection
+            } else {
+                Picker("Chain", selection: $coordinator.chain) {
+                    ForEach(WalletChain.allCases) { chain in
+                        Text(chain.label).tag(chain)
+                    }
                 }
+                .accessibilityIdentifier("chain-picker")
             }
-            .accessibilityIdentifier("chain-picker")
 
             if coordinator.action?.targetGroupKind == .imported {
                 TextField(coordinator.importedSecretPrompt(for: coordinator.chain), text: $coordinator.importedSecret, axis: .vertical)
@@ -244,6 +249,95 @@ struct WalletDetailsStepView: View {
         .background(Color.clear)
         .foregroundStyle(WalletTheme.primaryText)
         .listRowBackground(WalletTheme.cardFill)
+        .sheet(isPresented: $isPresentingHardwareScanner) {
+            SecretShareScannerSheet(
+                title: "Scan Public Account",
+                unavailableTitle: "QR scanning is unavailable on this device right now.",
+                unavailableDetail: "Paste the descriptor or xpub instead."
+            ) { payload in
+                coordinator.updateHardwareImportPayload(payload)
+            }
+        }
+    }
+
+    private var isHardwareAction: Bool {
+        coordinator.action?.targetGroupKind == .hardware
+    }
+
+    private var hardwarePayloadBinding: Binding<String> {
+        Binding(
+            get: { coordinator.hardwareImportPayload },
+            set: { coordinator.updateHardwareImportPayload($0) }
+        )
+    }
+
+    @ViewBuilder
+    private var hardwareImportSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            LabeledContent("Chain", value: "Bitcoin")
+            LabeledContent("Network", value: "Mainnet")
+
+            Text("Public account")
+                .font(.headline)
+                .foregroundStyle(WalletTheme.primaryText)
+
+            TextEditor(text: hardwarePayloadBinding)
+                .scrollContentBackground(.hidden)
+                .frame(minHeight: 140)
+                .padding(10)
+                .background(
+                    RoundedRectangle(cornerRadius: 22, style: .continuous)
+                        .fill(WalletTheme.cardFill)
+                )
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .font(.body.monospaced())
+                .foregroundStyle(WalletTheme.primaryText)
+                .accessibilityIdentifier("hardware-public-account-field")
+
+            HStack(spacing: 12) {
+                Button("Paste") {
+                    if let clipboard = UIPasteboard.general.string {
+                        coordinator.updateHardwareImportPayload(clipboard)
+                    }
+                }
+                .buttonStyle(.glass)
+
+                Button("Scan QR") {
+                    isPresentingHardwareScanner = true
+                }
+                .buttonStyle(.glass)
+            }
+
+            if let preview = coordinator.hardwareImportPreview {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(preview.summaryLine)
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(WalletTheme.positive)
+
+                    Text("Receive: \(preview.receiveAddress)")
+                        .font(.caption.monospaced())
+                        .foregroundStyle(WalletTheme.primaryText)
+                        .textSelection(.enabled)
+
+                    if let changeAddress = preview.changeAddress {
+                        Text("Change: \(changeAddress)")
+                            .font(.caption.monospaced())
+                            .foregroundStyle(WalletTheme.secondaryText)
+                            .textSelection(.enabled)
+                    } else {
+                        Text("This import does not include change metadata yet, so receive-only scanning will be used.")
+                            .font(.caption)
+                            .foregroundStyle(WalletTheme.secondaryText)
+                    }
+                }
+            } else {
+                Text(coordinator.hardwareImportValidationError ?? "Paste a BIP84 descriptor or account xpub to create a watch-only hardware wallet.")
+                    .font(.footnote)
+                    .foregroundStyle(coordinator.hardwareImportValidationError == nil ? WalletTheme.secondaryText : WalletTheme.negative)
+            }
+        }
+        .padding(.vertical, 8)
     }
 
     private var importValidationText: String {

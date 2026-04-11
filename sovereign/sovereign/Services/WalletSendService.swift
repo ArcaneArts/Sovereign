@@ -113,6 +113,14 @@ actor WalletSendService {
             throw NSError(domain: "WalletSendService", code: 2, userInfo: [NSLocalizedDescriptionKey: "Wallet state unavailable."])
         }
 
+        if group.kind == .hardware {
+            throw NSError(
+                domain: "WalletSendService",
+                code: 5,
+                userInfo: [NSLocalizedDescriptionKey: "This hardware wallet is watch-only for now. PSBT signing support ships in the next hardware block."]
+            )
+        }
+
         switch (group.kind, wallet.provisioningState) {
         case (.internalSeed, .seedBacked):
             guard let mnemonicPhrase = try await seedVaultRepository.loadMnemonic(for: group.id) else {

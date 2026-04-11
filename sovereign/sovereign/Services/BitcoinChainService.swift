@@ -44,6 +44,7 @@ struct WalletSendResult: Sendable {
 enum WalletSecretMaterial: Sendable {
     case mnemonicPhrase(String)
     case importedSecret(String)
+    case hardwarePublicAccount(HardwarePublicAccountMetadata)
 }
 
 protocol BitcoinChainServicing: Sendable {
@@ -109,6 +110,7 @@ enum BitcoinChainError: LocalizedError {
 actor LiveBitcoinChainService: BitcoinChainServicing {
     private let configuration: BitcoinProviderConfiguration
     private let session: URLSession
+    private let hardwareImportService = HardwarePublicAccountImportService()
     private let gapLimit = 5
 
     init(
@@ -139,6 +141,12 @@ actor LiveBitcoinChainService: BitcoinChainServicing {
                 cachedState: cachedState,
                 importedSecret: importedSecret,
                 derivationService: derivationService
+            )
+        case let .hardwarePublicAccount(metadata):
+            return try await refreshHardwareWatchOnlyState(
+                wallet: wallet,
+                cachedState: cachedState,
+                metadata: metadata
             )
         }
     }
@@ -296,6 +304,111 @@ actor LiveBitcoinChainService: BitcoinChainServicing {
         )
     }
 
+    private func refreshHardwareWatchOnlyState(
+        wallet: WalletEntryRecord,
+        cachedState: WalletRuntimeStateRecord?,
+        metadata: HardwarePublicAccountMetadata
+    ) async throws -> WalletRuntimeStateRecord {
+        let receiveUpperBoundSeed = max(
+            cachedState?.bitcoinScannedExternalUpperBound ?? 0,
+            cachedState?.bitcoinExternalReceiveIndex ?? 0
+        )
+        let changeUpperBoundSeed = max(
+            cachedState?.bitcoinScannedChangeUpperBound ?? 0,
+            cachedState?.bitcoinChangeIndex ?? 0
+        )
+
+        let externalScan = try await scanHardwareBranch(
+            metadata: metadata,
+            wallet: wallet,
+            branch: 0,
+            initialUpperBound: receiveUpperBoundSeed + gapLimit
+        )
+        let changeScan: BranchScanResult
+        if metadata.supportsChangeDerivation {
+            changeScan = try await scanHardwareBranch(
+                metadata: metadata,
+                wallet: wallet,
+                branch: 1,
+                initialUpperBound: changeUpperBoundSeed + gapLimit
+            )
+        } else {
+            changeScan = emptyBranchScanResult()
+        }
+
+        let nextReceiveIndex = max(
+            cachedState?.bitcoinExternalReceiveIndex ?? 0,
+            (externalScan.highestUsedIndex ?? -1) + 1
+        )
+        let nextChangeIndex = max(
+            cachedState?.bitcoinChangeIndex ?? 0,
+            metadata.supportsChangeDerivation ? (changeScan.highestUsedIndex ?? -1) + 1 : 0
+        )
+
+        let receiveMaterial = try hardwareImportService.deriveAddress(
+            from: metadata,
+            network: wallet.network,
+            branch: 0,
+            index: nextReceiveIndex
+        )
+        let changeReceiveMaterial = metadata.supportsChangeDerivation
+            ? try? hardwareImportService.deriveAddress(
+                from: metadata,
+                network: wallet.network,
+                branch: 1,
+                index: nextChangeIndex
+            )
+            : nil
+
+        let balanceSnapshot = WalletBalanceSnapshot(
+            confirmedAtomic: String(externalScan.confirmedBalance + changeScan.confirmedBalance),
+            pendingAtomic: String(externalScan.pendingBalance + changeScan.pendingBalance),
+            assetSymbol: wallet.chain.assetSymbol,
+            updatedAt: .now
+        )
+
+        let knownAddresses = Set(externalScan.knownAddresses.keys).union(changeScan.knownAddresses.keys)
+        let mergedTransactions = mergeActivity(
+            transactions: externalScan.transactions + changeScan.transactions,
+            knownAddresses: knownAddresses
+        )
+
+        return WalletRuntimeStateRecord(
+            walletID: wallet.id,
+            receiveAddress: receiveMaterial.address,
+            secondaryReceiveAddress: changeReceiveMaterial?.address,
+            receiveAddressStatus: .ready,
+            balanceStatus: .synced,
+            activityStatus: .synced,
+            balanceSnapshot: balanceSnapshot,
+            activity: mergedTransactions,
+            lastDerivedAt: .now,
+            lastSyncedAt: .now,
+            lastSyncErrorDescription: nil,
+            bitcoinExternalReceiveIndex: nextReceiveIndex,
+            bitcoinChangeIndex: nextChangeIndex,
+            bitcoinScannedExternalUpperBound: externalScan.scannedUpperBound,
+            bitcoinScannedChangeUpperBound: metadata.supportsChangeDerivation ? changeScan.scannedUpperBound : 0,
+            bitcoinLastBlockHeight: externalScan.tipHeight ?? changeScan.tipHeight,
+            bitcoinLastBlockHash: externalScan.tipHash ?? changeScan.tipHash,
+            bitcoinSpendableOutputs: (externalScan.spendableOutputs + changeScan.spendableOutputs)
+                .sorted { lhs, rhs in
+                    switch (lhs.confirmed, rhs.confirmed) {
+                    case (true, false):
+                        return true
+                    case (false, true):
+                        return false
+                    default:
+                        return lhs.valueSats > rhs.valueSats
+                    }
+                },
+            monadNextNonceHex: cachedState?.monadNextNonceHex,
+            monadLastBlockNumberHex: cachedState?.monadLastBlockNumberHex,
+            sendState: .idle,
+            lastSendErrorDescription: nil
+        )
+    }
+
     func prepareSend(
         wallet: WalletEntryRecord,
         runtimeState: WalletRuntimeStateRecord,
@@ -445,6 +558,111 @@ actor LiveBitcoinChainService: BitcoinChainServicing {
         )
     }
 
+    private func scanHardwareBranch(
+        metadata: HardwarePublicAccountMetadata,
+        wallet: WalletEntryRecord,
+        branch: Int,
+        initialUpperBound: Int
+    ) async throws -> BranchScanResult {
+        var upperBound = max(initialUpperBound, gapLimit)
+        var highestUsedIndex: Int?
+        var allSummaries: [Int: EsploraAddressSummary] = [:]
+        var knownAddresses: [String: BitcoinAddressReference] = [:]
+        var transactions: [EsploraTransaction] = []
+        var spendableOutputs: [BitcoinSpendableOutput] = []
+        let tipHeight = try? await fetchTipHeight(network: wallet.network)
+        let tipHash = try? await fetchTipHash(network: wallet.network)
+
+        while true {
+            let scanMaterials = try (0...upperBound).map { index in
+                try hardwareImportService.deriveAddress(
+                    from: metadata,
+                    network: wallet.network,
+                    branch: branch,
+                    index: index
+                )
+            }
+
+            for material in scanMaterials {
+                knownAddresses[material.address] = BitcoinAddressReference(
+                    branch: material.branch,
+                    index: material.index,
+                    address: material.address,
+                    scriptPubKeyHex: material.scriptPubKey.hexString
+                )
+
+                if allSummaries[material.index] == nil {
+                    allSummaries[material.index] = try await fetchAddressSummary(
+                        address: material.address,
+                        network: wallet.network
+                    )
+                }
+            }
+
+            highestUsedIndex = allSummaries
+                .filter { $0.value.isUsed }
+                .map(\.key)
+                .max()
+
+            let targetUpperBound = max(upperBound, (highestUsedIndex ?? -1) + gapLimit)
+            if targetUpperBound == upperBound {
+                for material in scanMaterials where allSummaries[material.index]?.isUsed == true {
+                    if let fetchedTransactions = try? await fetchTransactions(
+                        address: material.address,
+                        network: wallet.network
+                    ) {
+                        transactions.append(contentsOf: fetchedTransactions)
+                    }
+                    if let fetchedOutputs = try? await fetchSpendableOutputs(
+                        address: material.address,
+                        branch: material.branch,
+                        index: material.index,
+                        scriptPubKey: material.scriptPubKey,
+                        network: wallet.network
+                    ) {
+                        spendableOutputs.append(contentsOf: fetchedOutputs)
+                    }
+                }
+                break
+            }
+
+            upperBound = targetUpperBound
+        }
+
+        let confirmedBalance = allSummaries.values.reduce(into: Int64.zero) { partialResult, summary in
+            partialResult += summary.chainStats.confirmedBalance
+        }
+        let pendingBalance = allSummaries.values.reduce(into: Int64.zero) { partialResult, summary in
+            partialResult += summary.mempoolStats.confirmedBalance
+        }
+
+        return BranchScanResult(
+            highestUsedIndex: highestUsedIndex,
+            scannedUpperBound: upperBound,
+            confirmedBalance: confirmedBalance,
+            pendingBalance: pendingBalance,
+            transactions: transactions,
+            spendableOutputs: spendableOutputs,
+            knownAddresses: knownAddresses,
+            tipHeight: tipHeight,
+            tipHash: tipHash
+        )
+    }
+
+    private func emptyBranchScanResult() -> BranchScanResult {
+        BranchScanResult(
+            highestUsedIndex: nil,
+            scannedUpperBound: 0,
+            confirmedBalance: 0,
+            pendingBalance: 0,
+            transactions: [],
+            spendableOutputs: [],
+            knownAddresses: [:],
+            tipHeight: nil,
+            tipHash: nil
+        )
+    }
+
     private func prepareTransaction(
         wallet: WalletEntryRecord,
         runtimeState: WalletRuntimeStateRecord,
@@ -512,6 +730,8 @@ actor LiveBitcoinChainService: BitcoinChainServicing {
             )
             changeMaterial = importedMaterial
             signingMaterials = Array(repeating: importedMaterial, count: selected.count)
+        case .hardwarePublicAccount:
+            throw BitcoinChainError.signingFailed
         }
 
         let prepared = try buildPreparedTransaction(
@@ -654,7 +874,23 @@ actor LiveBitcoinChainService: BitcoinChainServicing {
         material: DerivedBitcoinKeyMaterial,
         network: WalletNetwork
     ) async throws -> [BitcoinSpendableOutput] {
-        let url = baseURL(for: network).appending(path: "address/\(material.address)/utxo")
+        try await fetchSpendableOutputs(
+            address: material.address,
+            branch: material.branch,
+            index: material.index,
+            scriptPubKey: material.scriptPubKey,
+            network: network
+        )
+    }
+
+    private func fetchSpendableOutputs(
+        address: String,
+        branch: Int,
+        index: Int,
+        scriptPubKey: Data,
+        network: WalletNetwork
+    ) async throws -> [BitcoinSpendableOutput] {
+        let url = baseURL(for: network).appending(path: "address/\(address)/utxo")
         let (data, _) = try await session.data(from: url)
         let outputs = try JSONDecoder().decode([EsploraUTXO].self, from: data)
         return outputs.map { output in
@@ -662,10 +898,10 @@ actor LiveBitcoinChainService: BitcoinChainServicing {
                 txid: output.txid,
                 vout: output.vout,
                 valueSats: output.value,
-                address: material.address,
-                branch: material.branch,
-                index: material.index,
-                scriptPubKeyHex: material.scriptPubKey.hexString,
+                address: address,
+                branch: branch,
+                index: index,
+                scriptPubKeyHex: scriptPubKey.hexString,
                 confirmed: output.status.confirmed,
                 blockHeight: output.status.blockHeight
             )

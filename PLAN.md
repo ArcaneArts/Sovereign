@@ -1,4 +1,4 @@
-# Sovereign Wallet Plan v8
+# Sovereign Wallet Plan v9
 
 ## Summary
 - Sovereign is an iPhone-first self-custody wallet organized around three top-level custody group types: `internal seed groups`, `imported groups`, and `hardware groups`.
@@ -57,12 +57,16 @@
   - Automatic internal/imported secret restore on launch and foreground activation
   - Cloud-backed secret restore now replaces differing local secret state automatically
   - Legacy placeholder groups cleaned up from active creation compatibility flows
+  - Watch-only hardware Bitcoin groups from imported public account metadata
+  - Hardware public-account import via descriptor or account xpub paste/scan
+  - Hardware watch-only receive, balance, activity, overview inclusion, and CloudKit metadata restore
 - **Partially implemented / not product-complete**
   - Portfolio charts exist, but layout parity and zero-baseline behavior still need polish
   - Theme system exists, but colors and accent usage are still inconsistent
-  - Hardware groups exist in the data model and UI, but remain placeholders
+  - Hardware support is now live for watch-only Bitcoin imports, but send/signing and vendor adapters are still deferred
 - **Not implemented**
-  - Generic Bitcoin hardware-wallet foundation with watch-only xpub/descriptor metadata, PSBT signing flow, and vendor adapters
+  - PSBT-based Bitcoin hardware signing flow
+  - Vendor-specific hardware adapters such as Ledger BLE or QR/file signers
   - Bitcoin Lightning product flows
   - Advanced Bitcoin controls
   - Token support, Ethereum, Solana, WalletConnect, dapp browser, multisig, staking
@@ -93,11 +97,15 @@
 
 ### HardwareGroup
 - One physical hardware device per group.
-- Group labels and wallet shell metadata are supported in the data model.
-- Real hardware provisioning is not implemented yet.
-- Planned hardware direction is `Bitcoin-first`, using watch-only public account metadata plus PSBT signing rather than direct device-specific custody logic in the app shell.
+- Hardware groups now provision from imported Bitcoin public account metadata.
+- Supported import formats in the current build:
+  - output descriptor preferred
+  - account xpub fallback
+- Current hardware direction is `Bitcoin-first`, using watch-only public account metadata plus PSBT signing rather than direct device-specific custody logic in the app shell.
 - Vendor integrations such as Ledger BLE should plug in as adapters under that generic signer boundary, not define the core product model.
-- Current app behavior presents these wallets as `Not provisioned`.
+- Current build supports `mainnet`, `Bitcoin`, and `BIP84` only for hardware imports.
+- Hardware wallets are live as watch-only wallets for receive, sync, activity, and overview totals.
+- Hardware signing is not implemented yet; send remains unavailable until the PSBT block ships.
 - Backup status is `Not applicable`.
 
 ### WalletEntry
@@ -123,6 +131,7 @@
 - `SelectedWalletView`
   - shows current wallet balance, sync state, receive address, QR/copy/share actions, and activity
   - exposes send for real internal and imported wallets
+  - exposes receive/QR and explicit watch-only messaging for imported hardware Bitcoin wallets
   - exposes recovery phrase reveal for internal wallets
   - exposes secret-share export for internal wallets
   - exposes raw-key reveal/export for imported wallets
@@ -173,16 +182,20 @@
   - deterministic internal-wallet derivation
   - imported Bitcoin WIF validation and P2WPKH address derivation
   - imported Monad hex-key validation and account derivation
+- `HardwarePublicAccountImportService`
+  - validates and normalizes hardware Bitcoin descriptor/xpub imports
+  - derives watch-only BIP84 receive/change addresses from synced public metadata
 - `InternalAccountDiscoveryService`
   - incrementally discovers the next internal Bitcoin and Monad accounts with balance or activity
   - persists newly found wallet entries after creation/recovery and during recurring sync
 - `WalletSyncService`
-  - routes live internal and imported wallets to chain services
+  - routes live internal, imported, and watch-only hardware wallets to chain services
 - `WalletSendService`
   - routes internal and imported wallet send preview/send actions
+  - explicitly blocks watch-only hardware wallets until PSBT signing support exists
 - `BitcoinChainService`
   - live Esplora sync and broadcast
-  - supports HD internal wallets and single-address imported wallets
+  - supports HD internal wallets, single-address imported wallets, and watch-only hardware BIP84 account metadata
 - `MonadChainService`
   - live RPC sync and broadcast
   - supports HD internal wallets and imported single-key wallets
@@ -242,10 +255,8 @@
 
 ## Next Milestones
 ### 1. Hardware Wallets
-- Implement a generic `Bitcoin hardware wallet foundation` as the next real hardware milestone.
+- Continue the generic `Bitcoin hardware wallet foundation` from the shipped watch-only slice into signing support.
 - Scope:
-  - watch-only xpub/descriptor-based Bitcoin accounts inside hardware groups
-  - receive, balance, activity, and overview inclusion from synced public metadata
   - PSBT-based send/signing boundary for hardware wallets
   - hardware signer adapter architecture for vendor-specific transports and flows
   - clear unsupported-chain gating and device-required UX
@@ -255,8 +266,8 @@
   - vendor/device transport is an adapter detail, not the core model
   - direct Ledger BLE support is deferred until there is a maintained integration path or an internal fork we are willing to own
 - Expected execution order:
-  - first ship watch-only hardware groups from public account metadata
-  - then support PSBT export / signed-PSBT import inside the send flow
+  - shipped: watch-only hardware groups from descriptor/xpub public account metadata
+  - next: support PSBT export / signed-PSBT import inside the send flow
   - then add vendor adapters such as Ledger BLE, QR-based signers, or file-based signers on top of that shared contract
 
 ### 2. Theme And Chart UX Unification

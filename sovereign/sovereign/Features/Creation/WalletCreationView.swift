@@ -153,6 +153,9 @@ struct WalletCreationView: View {
         case .shareRecovery:
             return "Scan or paste share codes until the recovery phrase is reconstructed."
         case .walletDetails:
+            if coordinator.action?.targetGroupKind == .hardware {
+                return "Paste or scan Bitcoin public account metadata to create a watch-only hardware wallet."
+            }
             return "Finish the wallet details for the selected chain."
         }
     }
@@ -197,6 +200,9 @@ struct WalletCreationView: View {
                         using: store.derivationService,
                         network: store.resolvedCreationNetwork(for: coordinator)
                     )
+            }
+            if coordinator.action?.targetGroupKind == .hardware {
+                return coordinator.canCreate && coordinator.hardwareImportPreview != nil
             }
             return coordinator.canCreate
         }
@@ -282,6 +288,8 @@ struct WalletCreationView: View {
         coordinator.didConfirmGeneratedPhrase = false
         coordinator.shareRecovery.reset()
         coordinator.importedSecret = ""
+        coordinator.updateHardwareImportPayload("")
+        coordinator.chain = .bitcoin
         coordinator.step = .action
     }
 
@@ -295,6 +303,8 @@ struct WalletCreationView: View {
         coordinator.didConfirmGeneratedPhrase = false
         coordinator.shareRecovery.reset()
         coordinator.importedSecret = ""
+        coordinator.updateHardwareImportPayload("")
+        coordinator.chain = action.targetGroupKind == .hardware ? .bitcoin : coordinator.chain
         if action.requiresNewGroup == false {
             coordinator.groupDetailLabel = ""
         }

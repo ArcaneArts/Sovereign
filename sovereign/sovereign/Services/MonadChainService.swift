@@ -315,6 +315,8 @@ actor LiveMonadChainService: MonadChainServicing {
             )
         case let .importedSecret(importedSecret):
             return try derivationService.deriveImportedMonadAccount(privateKeyHex: importedSecret)
+        case .hardwarePublicAccount:
+            throw MonadChainError.signingFailed
         }
     }
 

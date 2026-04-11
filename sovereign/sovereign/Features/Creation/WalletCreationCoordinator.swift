@@ -73,13 +73,13 @@ final class WalletCreationCoordinator {
             case .newInternal:
                 return "Create a new internal seed group and its first wallet."
             case .newHardware:
-                return "Create a hardware group with a placeholder device label."
+                return "Import a Bitcoin watch-only hardware account from a descriptor or xpub."
             case .newImported:
                 return "Create an imported group and add its first imported wallet."
             case .addInternalWallet:
                 return "Create another derived wallet inside an internal group."
             case .addHardwareAccount:
-                return "Add another account to an existing hardware group."
+                return "Import another Bitcoin watch-only account into an existing hardware group."
             case .addImportedSecret:
                 return "Add another imported wallet to an imported group."
             }
@@ -128,6 +128,9 @@ final class WalletCreationCoordinator {
     var didConfirmGeneratedPhrase = false
     var shareRecovery = SecretShareRecoveryState()
     var importedSecret = ""
+    var hardwareImportPayload = ""
+    var hardwareImportPreview: HardwarePublicAccountImportPreview?
+    var hardwareImportValidationError: String?
     var walletName = ""
     var chain: WalletChain = .bitcoin
 
@@ -145,6 +148,9 @@ final class WalletCreationCoordinator {
         didConfirmGeneratedPhrase = false
         shareRecovery.reset()
         importedSecret = ""
+        hardwareImportPayload = ""
+        hardwareImportPreview = nil
+        hardwareImportValidationError = nil
         walletName = ""
         chain = .bitcoin
     }
@@ -185,7 +191,7 @@ final class WalletCreationCoordinator {
         case .internalSeed:
             return nil
         case .hardware:
-            return "Device label"
+            return "Hardware label"
         case .imported:
             return "Import label"
         }
@@ -233,6 +239,26 @@ final class WalletCreationCoordinator {
         }
 
         return existingGroupID != nil
+    }
+
+    func updateHardwareImportPayload(_ payload: String) {
+        hardwareImportPayload = payload
+
+        let trimmed = payload.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            hardwareImportPreview = nil
+            hardwareImportValidationError = nil
+            return
+        }
+
+        do {
+            let preview = try HardwarePublicAccountImportService().parsePayload(trimmed)
+            hardwareImportPreview = preview
+            hardwareImportValidationError = nil
+        } catch {
+            hardwareImportPreview = nil
+            hardwareImportValidationError = error.localizedDescription
+        }
     }
 
     func importedSecretPrompt(for chain: WalletChain) -> String {

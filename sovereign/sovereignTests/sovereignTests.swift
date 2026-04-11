@@ -7,6 +7,7 @@
 
 import Foundation
 import Testing
+import WalletKit
 @testable import sovereign
 
 struct sovereignTests {
@@ -376,6 +377,98 @@ struct sovereignTests {
         _ = await store.createWalletFromDraft()
 
         #expect(store.selectedGroup?.backupState.status == .backedUp)
+    }
+
+    @Test
+    func hardwarePublicAccountImportParsesDescriptorAndXpub() throws {
+        let service = HardwarePublicAccountImportService()
+        let descriptorPayload = try makeHardwareDescriptor(accountIndex: 0)
+        let xpubPayload = try makeHardwareAccountXpub(accountIndex: 0)
+
+        let descriptorPreview = try service.parsePayload(descriptorPayload)
+        let xpubPreview = try service.parsePayload(xpubPayload)
+
+        #expect(descriptorPreview.metadata.importKind == .descriptor)
+        #expect(xpubPreview.metadata.importKind == .xpub)
+        #expect(descriptorPreview.receiveAddress == xpubPreview.receiveAddress)
+        #expect(descriptorPreview.changeAddress == xpubPreview.changeAddress)
+        #expect(descriptorPreview.metadata.accountIndex == 0)
+        #expect(xpubPreview.metadata.accountIndex == 0)
+    }
+
+    @MainActor
+    @Test
+    func hardwareGroupCreationFromDescriptorCreatesLiveWatchOnlyWallet() async throws {
+        let store = makeTestStore()
+        await store.start()
+
+        store.creationCoordinator.begin(entryPoint: .emptyState)
+        store.creationCoordinator.groupMode = .newGroup
+        store.creationCoordinator.action = .newHardware
+        store.creationCoordinator.step = .walletDetails
+        store.creationCoordinator.groupName = "Coldcard"
+        store.creationCoordinator.walletName = "Vault BTC"
+        store.creationCoordinator.updateHardwareImportPayload(try makeHardwareDescriptor(accountIndex: 0))
+
+        let didCreate = await store.createWalletFromDraft()
+
+        #expect(didCreate)
+        #expect(store.selectedGroup?.kind == .hardware)
+        #expect(store.selectedGroup?.provisioningState == .hardwareWatchOnly)
+        #expect(store.selectedGroup?.backupState.status == .notApplicable)
+        #expect(store.selectedWallet?.provenanceKind == .hardwareAccount)
+        #expect(store.selectedWallet?.provisioningState == .hardwareWatchOnly)
+        #expect(store.selectedWallet?.isWatchOnly == true)
+        #expect(store.selectedWallet?.supportsSigning == false)
+        #expect(store.selectedWallet?.requiresHardwareSigner == true)
+        #expect(store.selectedWallet?.hardwarePublicAccount?.importKind == .descriptor)
+
+        guard let selectedWallet = store.selectedWallet else {
+            Issue.record("Expected selected hardware wallet")
+            return
+        }
+
+        await store.refresh(wallet: selectedWallet, showLoading: false)
+
+        #expect(store.runtimeState(for: selectedWallet.id)?.balanceStatus == .synced)
+        #expect(store.runtimeState(for: selectedWallet.id)?.receiveAddress?.hasPrefix("bc1") == true)
+        #expect(store.canSendSelectedWallet == false)
+    }
+
+    @MainActor
+    @Test
+    func addHardwareAccountToExistingGroupUsesXpubFallback() async throws {
+        let store = makeTestStore()
+        await store.start()
+
+        store.creationCoordinator.begin(entryPoint: .emptyState)
+        store.creationCoordinator.groupMode = .newGroup
+        store.creationCoordinator.action = .newHardware
+        store.creationCoordinator.step = .walletDetails
+        store.creationCoordinator.groupName = "Hardware"
+        store.creationCoordinator.walletName = "Account Zero"
+        store.creationCoordinator.updateHardwareImportPayload(try makeHardwareDescriptor(accountIndex: 0))
+        _ = await store.createWalletFromDraft()
+
+        guard let groupID = store.selectedGroup?.id else {
+            Issue.record("Expected hardware group")
+            return
+        }
+
+        store.creationCoordinator.begin(entryPoint: .switcher)
+        store.creationCoordinator.groupMode = .existingGroup
+        store.creationCoordinator.action = .addHardwareAccount
+        store.creationCoordinator.existingGroupID = groupID
+        store.creationCoordinator.step = .walletDetails
+        store.creationCoordinator.walletName = "Account One"
+        store.creationCoordinator.updateHardwareImportPayload(try makeHardwareAccountXpub(accountIndex: 1))
+
+        let didCreate = await store.createWalletFromDraft()
+
+        #expect(didCreate)
+        #expect(store.wallets.filter { $0.groupID == groupID }.count == 2)
+        #expect(store.selectedWallet?.hardwarePublicAccount?.importKind == .xpub)
+        #expect(store.selectedWallet?.accountIndex == 1)
     }
 
     @MainActor
@@ -843,6 +936,26 @@ struct sovereignTests {
         makeTestHarness().store
     }
 
+    private func makeHardwareAccountXpub(accountIndex: Int) throws -> String {
+        let mnemonic = try Mnemonic(seedPhrase: "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about")
+        let seed = try mnemonic.seed().get()
+        let account = try ExtendedKey(seedData: seed, version: .mainnet(.private))
+            .privateKey(atIndex: .hardened(84))
+            .privateKey(atIndex: .hardened(0))
+            .privateKey(atIndex: .hardened(accountIndex))
+            .publicKey()
+        return account.description
+    }
+
+    private func makeHardwareDescriptor(accountIndex: Int) throws -> String {
+        let xpub = try makeHardwareAccountXpub(accountIndex: accountIndex)
+        return [
+            "wpkh([d34db33f/84h/0h/\(accountIndex)h]\(xpub)/0/*)",
+            "wpkh([d34db33f/84h/0h/\(accountIndex)h]\(xpub)/1/*)"
+        ]
+        .joined(separator: "\n")
+    }
+
     @MainActor
     private func makeTestHarness(
         seedBackup: (any SeedVaultBackingUp)? = nil,
@@ -1121,6 +1234,7 @@ private struct MockBitcoinChainService: BitcoinChainServicing {
         derivationService: InternalWalletDerivationService
     ) async throws -> WalletRuntimeStateRecord {
         let address: String
+        let watchOnlySecondaryAddress: String?
         switch secretMaterial {
         case let .mnemonicPhrase(mnemonicPhrase):
             address = try derivationService.deriveWalletMetadata(
@@ -1129,11 +1243,24 @@ private struct MockBitcoinChainService: BitcoinChainServicing {
                 accountIndex: wallet.accountIndex ?? 0,
                 network: wallet.network
             ).primaryReceiveAddress
+            watchOnlySecondaryAddress = nil
         case let .importedSecret(importedSecret):
             address = try derivationService.deriveImportedBitcoinKeyMaterial(
                 wif: importedSecret,
                 network: wallet.network
             ).address
+            watchOnlySecondaryAddress = nil
+        case let .hardwarePublicAccount(metadata):
+            let service = HardwarePublicAccountImportService()
+            address = try service.deriveAddress(
+                from: metadata,
+                network: wallet.network,
+                branch: 0,
+                index: 0
+            ).address
+            watchOnlySecondaryAddress = metadata.supportsChangeDerivation
+                ? try service.deriveAddress(from: metadata, network: wallet.network, branch: 1, index: 0).address
+                : nil
         }
 
         let isActiveInternalAccount: Bool
@@ -1142,11 +1269,14 @@ private struct MockBitcoinChainService: BitcoinChainServicing {
             isActiveInternalAccount = await accountProfile.isActive(chain: .bitcoin, accountIndex: wallet.accountIndex ?? 0)
         case .importedSecret:
             isActiveInternalAccount = true
+        case .hardwarePublicAccount:
+            isActiveInternalAccount = await accountProfile.isActive(chain: .bitcoin, accountIndex: wallet.accountIndex ?? 0)
         }
 
         return WalletRuntimeStateRecord(
             walletID: wallet.id,
             receiveAddress: address,
+            secondaryReceiveAddress: watchOnlySecondaryAddress,
             receiveAddressStatus: .ready,
             balanceStatus: .synced,
             activityStatus: .synced,
@@ -1260,6 +1390,8 @@ private struct MockMonadChainService: MonadChainServicing {
             ).primaryReceiveAddress
         case let .importedSecret(importedSecret):
             address = try derivationService.deriveImportedMonadAccount(privateKeyHex: importedSecret).address
+        case .hardwarePublicAccount:
+            throw MonadChainError.signingFailed
         }
 
         let isActiveInternalAccount: Bool
@@ -1268,6 +1400,8 @@ private struct MockMonadChainService: MonadChainServicing {
             isActiveInternalAccount = await accountProfile.isActive(chain: .monad, accountIndex: wallet.accountIndex ?? 0)
         case .importedSecret:
             isActiveInternalAccount = true
+        case .hardwarePublicAccount:
+            isActiveInternalAccount = false
         }
 
         return WalletRuntimeStateRecord(

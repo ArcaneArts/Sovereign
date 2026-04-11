@@ -209,6 +209,7 @@ enum ProvisioningState: String, Codable, Sendable {
     case stub
     case seedBacked
     case importedBacked
+    case hardwareWatchOnly
 }
 
 enum WalletProvenanceKind: String, Codable, Sendable {
@@ -535,7 +536,7 @@ struct CustodyGroupRecord: Identifiable, Codable, Hashable, Sendable {
             switch provisioningState {
             case .stub:
                 return GroupBackupState(status: .pendingBackup)
-            case .seedBacked, .importedBacked:
+            case .seedBacked, .importedBacked, .hardwareWatchOnly:
                 return GroupBackupState(status: .backedUp)
             }
         }
@@ -559,6 +560,7 @@ struct WalletEntryRecord: Identifiable, Codable, Hashable, Sendable {
     var primaryReceiveAddress: String?
     var secondaryDerivationTemplate: WalletDerivationTemplate?
     var secondaryReceiveAddress: String?
+    var hardwarePublicAccount: HardwarePublicAccountMetadata?
     var isArchived: Bool
     var archivedAt: Date?
     var createdAt: Date
@@ -582,6 +584,7 @@ struct WalletEntryRecord: Identifiable, Codable, Hashable, Sendable {
         primaryReceiveAddress: String? = nil,
         secondaryDerivationTemplate: WalletDerivationTemplate? = nil,
         secondaryReceiveAddress: String? = nil,
+        hardwarePublicAccount: HardwarePublicAccountMetadata? = nil,
         isArchived: Bool = false,
         archivedAt: Date? = nil,
         createdAt: Date = .now,
@@ -604,6 +607,7 @@ struct WalletEntryRecord: Identifiable, Codable, Hashable, Sendable {
         self.primaryReceiveAddress = primaryReceiveAddress
         self.secondaryDerivationTemplate = secondaryDerivationTemplate
         self.secondaryReceiveAddress = secondaryReceiveAddress
+        self.hardwarePublicAccount = hardwarePublicAccount
         self.isArchived = isArchived
         self.archivedAt = archivedAt
         self.createdAt = createdAt
@@ -628,6 +632,7 @@ struct WalletEntryRecord: Identifiable, Codable, Hashable, Sendable {
         case primaryReceiveAddress
         case secondaryDerivationTemplate
         case secondaryReceiveAddress
+        case hardwarePublicAccount
         case isArchived
         case archivedAt
         case createdAt
@@ -653,6 +658,7 @@ struct WalletEntryRecord: Identifiable, Codable, Hashable, Sendable {
         primaryReceiveAddress = try container.decodeIfPresent(String.self, forKey: .primaryReceiveAddress)
         secondaryDerivationTemplate = try container.decodeIfPresent(WalletDerivationTemplate.self, forKey: .secondaryDerivationTemplate)
         secondaryReceiveAddress = try container.decodeIfPresent(String.self, forKey: .secondaryReceiveAddress)
+        hardwarePublicAccount = try container.decodeIfPresent(HardwarePublicAccountMetadata.self, forKey: .hardwarePublicAccount)
         isArchived = try container.decodeIfPresent(Bool.self, forKey: .isArchived) ?? false
         archivedAt = try container.decodeIfPresent(Date.self, forKey: .archivedAt)
         createdAt = try container.decode(Date.self, forKey: .createdAt)
@@ -1099,11 +1105,11 @@ extension LocalAppSnapshot {
 
 extension WalletEntryRecord {
     nonisolated var capabilityLabel: String {
+        if isWatchOnly {
+            return "Watch-only"
+        }
         if requiresHardwareSigner {
             return "Hardware"
-        }
-        if isWatchOnly {
-            return "Watch"
         }
         if provisioningState == .importedBacked {
             return network == .mainnet ? "Imported" : "Imported Test"
@@ -1119,7 +1125,7 @@ extension WalletEntryRecord {
 
     nonisolated var isLiveProvisioned: Bool {
         switch provisioningState {
-        case .seedBacked, .importedBacked:
+        case .seedBacked, .importedBacked, .hardwareWatchOnly:
             return true
         case .stub:
             return false

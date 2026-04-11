@@ -35,6 +35,21 @@ extension WalletSelectionStore {
             }
         }
 
+        let hardwareImportPreview: HardwarePublicAccountImportPreview?
+        if action.targetGroupKind == .hardware {
+            do {
+                hardwareImportPreview = try HardwarePublicAccountImportService().parsePayload(
+                    creationCoordinator.hardwareImportPayload,
+                    chain: .bitcoin,
+                    network: .mainnet
+                )
+            } catch {
+                return false
+            }
+        } else {
+            hardwareImportPreview = nil
+        }
+
         var newGroupBackupState = action.targetGroupKind == .hardware
             ? GroupBackupState(status: .notApplicable)
             : GroupBackupState(status: .pendingBackup)
@@ -46,7 +61,7 @@ extension WalletSelectionStore {
             case .imported:
                 .importedBacked
             case .hardware:
-                .stub
+                .hardwareWatchOnly
             }
             group = CustodyGroupRecord(
                 name: creationCoordinator.groupName.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -70,7 +85,12 @@ extension WalletSelectionStore {
 
         let accountIndex = nextAccountIndex(for: action, in: group)
         let walletName = normalizedWalletName(for: action, in: group)
-        let network = resolvedNetwork(for: action, in: group)
+        let network: WalletNetwork = action.targetGroupKind == .hardware
+            ? .mainnet
+            : resolvedNetwork(for: action, in: group)
+        let chain: WalletChain = action.targetGroupKind == .hardware
+            ? .bitcoin
+            : creationCoordinator.chain
 
         var derivedWalletMetadata: DerivedWalletMetadata?
         var importedSecretRecord: ImportedSecretRecord?
@@ -94,7 +114,7 @@ extension WalletSelectionStore {
 
             guard let metadata = try? derivationService.deriveWalletMetadata(
                 mnemonicPhrase: mnemonicPhrase,
-                chain: creationCoordinator.chain,
+                chain: chain,
                 accountIndex: accountIndex,
                 network: network
             ) else {
@@ -107,7 +127,7 @@ extension WalletSelectionStore {
         } else if action.targetGroupKind == .imported {
             let trimmedSecret = creationCoordinator.importedSecret.trimmingCharacters(in: .whitespacesAndNewlines)
             do {
-                switch creationCoordinator.chain {
+                switch chain {
                 case .bitcoin:
                     let importedKeyMaterial = try derivationService.deriveImportedBitcoinKeyMaterial(
                         wif: trimmedSecret,
@@ -157,6 +177,20 @@ extension WalletSelectionStore {
                 }
                 return false
             }
+        } else if action.targetGroupKind == .hardware {
+            guard let hardwareImportPreview else {
+                if action.requiresNewGroup {
+                    groups.removeAll(where: { $0.id == group.id })
+                }
+                return false
+            }
+
+            derivedWalletMetadata = DerivedWalletMetadata(
+                activeTemplate: .bitcoinBIP84,
+                primaryReceiveAddress: hardwareImportPreview.receiveAddress,
+                secondaryTemplate: hardwareImportPreview.changeAddress == nil ? nil : .bitcoinBIP84,
+                secondaryReceiveAddress: hardwareImportPreview.changeAddress
+            )
         }
 
         let provisioningState: ProvisioningState = switch action.targetGroupKind {
@@ -165,11 +199,11 @@ extension WalletSelectionStore {
         case .imported:
             .importedBacked
         case .hardware:
-            .stub
+            .hardwareWatchOnly
         }
         let wallet = WalletEntryRecord(
             groupID: group.id,
-            chain: creationCoordinator.chain,
+            chain: chain,
             network: network,
             name: walletName,
             provenanceKind: provenance(for: action),
@@ -178,11 +212,14 @@ extension WalletSelectionStore {
             isWatchOnly: action.targetGroupKind == .hardware,
             provisioningState: provisioningState,
             importedSecretID: importedSecretRecord?.id,
-            accountIndex: action.targetGroupKind == .internalSeed ? accountIndex : nil,
+            accountIndex: action.targetGroupKind == .internalSeed
+                ? accountIndex
+                : action.targetGroupKind == .hardware ? hardwareImportPreview?.metadata.accountIndex : nil,
             derivationTemplate: derivedWalletMetadata?.activeTemplate,
             primaryReceiveAddress: derivedWalletMetadata?.primaryReceiveAddress,
             secondaryDerivationTemplate: derivedWalletMetadata?.secondaryTemplate,
             secondaryReceiveAddress: derivedWalletMetadata?.secondaryReceiveAddress,
+            hardwarePublicAccount: hardwareImportPreview?.metadata,
             createdAt: now,
             lastOpenedAt: now,
             modifiedAt: now
@@ -263,7 +300,7 @@ extension WalletSelectionStore {
         guard !trimmed.isEmpty else {
             switch action.targetGroupKind {
             case .hardware:
-                return action.requiresNewGroup ? "Ledger placeholder" : nil
+                return creationCoordinator.hardwareImportPreview?.summaryLine ?? "Watch-only hardware"
             case .imported:
                 return action.requiresNewGroup ? "Encrypted import vault" : nil
             case .internalSeed:
@@ -310,8 +347,9 @@ extension WalletSelectionStore {
             return trimmed
         }
 
-        let count = wallets.filter { $0.groupID == group.id && $0.chain == creationCoordinator.chain }.count + 1
-        return "\(creationCoordinator.chain.label) \(count)"
+        let chain: WalletChain = action.targetGroupKind == .hardware ? .bitcoin : creationCoordinator.chain
+        let count = wallets.filter { $0.groupID == group.id && $0.chain == chain }.count + 1
+        return "\(chain.label) \(count)"
     }
 
     func provenance(for action: WalletCreationCoordinator.ActionKind) -> WalletProvenanceKind {

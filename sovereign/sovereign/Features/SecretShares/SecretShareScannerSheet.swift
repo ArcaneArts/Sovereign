@@ -12,8 +12,23 @@ import VisionKit
 #endif
 
 struct SecretShareScannerSheet: View {
+    let title: String
+    let unavailableTitle: String
+    let unavailableDetail: String
     let onScan: (String) -> Void
     @Environment(\.dismiss) private var dismiss
+
+    init(
+        title: String = "Scan Share",
+        unavailableTitle: String = "QR scanning is unavailable on this device right now.",
+        unavailableDetail: String = "Paste a share code instead.",
+        onScan: @escaping (String) -> Void
+    ) {
+        self.title = title
+        self.unavailableTitle = unavailableTitle
+        self.unavailableDetail = unavailableDetail
+        self.onScan = onScan
+    }
 
     var body: some View {
         NavigationStack {
@@ -25,13 +40,19 @@ struct SecretShareScannerSheet: View {
                         dismiss()
                     }
                 } else {
-                    SecretShareScannerUnavailableView()
+                    SecretShareScannerUnavailableView(
+                        title: unavailableTitle,
+                        detail: unavailableDetail
+                    )
                 }
 #else
-                SecretShareScannerUnavailableView()
+                SecretShareScannerUnavailableView(
+                    title: unavailableTitle,
+                    detail: unavailableDetail
+                )
 #endif
             }
-            .navigationTitle("Scan Share")
+            .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
@@ -45,16 +66,19 @@ struct SecretShareScannerSheet: View {
 }
 
 private struct SecretShareScannerUnavailableView: View {
+    let title: String
+    let detail: String
+
     var body: some View {
         VStack(spacing: 14) {
             Image(systemName: "qrcode.viewfinder")
                 .font(.system(size: 44))
                 .foregroundStyle(WalletTheme.secondaryText)
-            Text("QR scanning is unavailable on this device right now.")
+            Text(title)
                 .font(.headline)
                 .foregroundStyle(WalletTheme.primaryText)
                 .multilineTextAlignment(.center)
-            Text("Paste a share code instead.")
+            Text(detail)
                 .font(.subheadline)
                 .foregroundStyle(WalletTheme.secondaryText)
         }
